@@ -1,0 +1,46 @@
+{
+  "config": {
+    "width": 15.0,
+    "height": 24.5,
+    "thickness": 4.0,
+    "deck_thickness": 2.0,
+    "rail_width": 2.0,
+    "slot_width": 1.5,
+    "slot_length": 9.5,
+    "pin_diameter": 2.0,
+    "left_pin_length": 2.5,
+    "right_pin_length": 2.0,
+    "pin_bevel_deg": 35.0,
+    "pin_bevel_dx": 0.7,
+    "detent_width": 0.5,
+    "detent_height": 1.0,
+    "rear_arc_radius": 5.0,
+    "rear_wall_inset": 1.25,
+    "ridge_inset": 5.45,
+    "ridge_width": 0.5,
+    "ridge_height": 3.2,
+    "include_dimples": true,
+    "dimple_depth": 0.2,
+    "edge_fillet": 0.25
+  },
+  "parts": [
+    {
+      "name": "keyboard_foot",
+      "bbox": {
+        "size_x": 19.5,
+        "size_y": 24.5,
+        "size_z": 4.0,
+        "min_z": 0.0,
+        "max_z": 4.0
+      },
+      "volume_mm3": 872.3,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
