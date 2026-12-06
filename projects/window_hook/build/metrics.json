@@ -3,10 +3,10 @@
     "window_width": 17.0,
     "mouth_pinch": 0.3,
     "clip_depth": 22.0,
-    "wall_thickness": 2.4,
-    "height": 20.0,
+    "wall_thickness": 1.7,
+    "height": 6.0,
     "hook_od": 16.0,
-    "hook_wall": 2.2,
+    "hook_wall": 1.6,
     "hook_height": 6.0,
     "hook_sweep_deg": 220.0
   },
@@ -14,13 +14,13 @@
     {
       "name": "window_clip",
       "bbox": {
-        "size_x": 35.6,
-        "size_y": 26.8,
-        "size_z": 20.0,
+        "size_x": 34.8,
+        "size_y": 26.1,
+        "size_z": 6.0,
         "min_z": 0.0,
-        "max_z": 20.0
+        "max_z": 6.0
       },
-      "volume_mm3": 3518.0,
+      "volume_mm3": 909.3,
       "bed_flat": true,
       "top_planar": true,
       "top_normal": [

@@ -43,12 +43,12 @@ class Config:
         metadata={"label": "Clip Leg Depth", "min": 10.0, "max": 40.0, "step": 1.0, "unit": "mm", "group": "Window Clip", "cli": "--clip-depth"},
     )
     wall_thickness: float = field(
-        default=2.4,
-        metadata={"label": "Wall Thickness", "min": 1.5, "max": 5.0, "step": 0.1, "unit": "mm", "group": "Window Clip", "cli": "--wall"},
+        default=1.7,
+        metadata={"label": "Wall Thickness", "min": 1.2, "max": 5.0, "step": 0.1, "unit": "mm", "group": "Window Clip", "cli": "--wall"},
     )
     height: float = field(
-        default=20.0,
-        metadata={"label": "Clip / Bracket Height", "min": 8.0, "max": 40.0, "step": 1.0, "unit": "mm", "group": "General", "cli": "--height"},
+        default=6.0,
+        metadata={"label": "Clip Height", "min": 4.0, "max": 40.0, "step": 0.5, "unit": "mm", "group": "General", "cli": "--height"},
     )
 
     # Enlarged C-hook for Christmas decorations (window_clip)
@@ -57,8 +57,8 @@ class Config:
         metadata={"label": "Hook Outer Diameter", "min": 10.0, "max": 28.0, "step": 0.5, "unit": "mm", "group": "Decoration Hook", "cli": "--hook-od"},
     )
     hook_wall: float = field(
-        default=2.2,
-        metadata={"label": "Hook Wall Thickness", "min": 1.5, "max": 4.5, "step": 0.1, "unit": "mm", "group": "Decoration Hook"},
+        default=1.6,
+        metadata={"label": "Hook Wall Thickness", "min": 1.2, "max": 4.5, "step": 0.1, "unit": "mm", "group": "Decoration Hook"},
     )
     hook_height: float = field(
         default=6.0,
@@ -150,7 +150,7 @@ def create_window_clip(cfg: Config) -> Part:
 
         # 2. Enlarged C-hook on the left outer leg at Z = 0..hook_height
         r_out = cfg.hook_od / 2.0
-        r_in = max(1.0, r_out - min(cfg.hook_wall, w_wall - 0.15))
+        r_in = max(1.0, r_out - min(cfg.hook_wall, w_wall - 0.1))
         cy = y_top - r_out * 0.70
         with BuildSketch(Plane.XY):
             insert(_make_c_hook_sketch(
