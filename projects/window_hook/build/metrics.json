@@ -2,9 +2,9 @@
   "config": {
     "window_width": 17.0,
     "mouth_pinch": 0.3,
-    "clip_depth": 22.0,
+    "clip_depth": 17.0,
     "wall_thickness": 1.7,
-    "height": 6.0,
+    "height": 12.0,
     "hook_od": 16.0,
     "hook_wall": 1.7,
     "hook_height": 6.0,
@@ -15,12 +15,12 @@
       "name": "window_clip",
       "bbox": {
         "size_x": 34.7,
-        "size_y": 27.7,
-        "size_z": 6.0,
+        "size_y": 22.7,
+        "size_z": 12.0,
         "min_z": 0.0,
-        "max_z": 6.0
+        "max_z": 12.0
       },
-      "volume_mm3": 902.5,
+      "volume_mm3": 1312.1,
       "bed_flat": true,
       "top_planar": true,
       "top_normal": [

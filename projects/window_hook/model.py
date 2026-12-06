@@ -39,7 +39,7 @@ class Config:
         metadata={"label": "Mouth Spring Pinch", "min": 0.0, "max": 1.5, "step": 0.05, "unit": "mm", "group": "Window Clip", "cli": "--mouth-pinch"},
     )
     clip_depth: float = field(
-        default=22.0,
+        default=17.0,
         metadata={"label": "Clip Leg Depth", "min": 10.0, "max": 40.0, "step": 1.0, "unit": "mm", "group": "Window Clip", "cli": "--clip-depth"},
     )
     wall_thickness: float = field(
@@ -47,7 +47,7 @@ class Config:
         metadata={"label": "Wall Thickness", "min": 1.2, "max": 5.0, "step": 0.1, "unit": "mm", "group": "Window Clip", "cli": "--wall"},
     )
     height: float = field(
-        default=6.0,
+        default=12.0,
         metadata={"label": "Clip Height", "min": 4.0, "max": 40.0, "step": 0.5, "unit": "mm", "group": "General", "cli": "--height"},
     )
 
@@ -158,8 +158,10 @@ def create_window_clip(cfg: Config) -> Part:
             tip_verts = [v for v in u_sk.vertices() if abs(v.Y - y_top) < 1e-3]
             if tip_verts:
                 fillet(tip_verts, radius=min(0.6, w_wall * 0.3))
+        extrude(amount=cfg.height)
 
-            # 2. Seamless constant-thickness C-hook continuing directly from the left leg
+        # 2. Seamless constant-thickness C-hook continuing from the left leg at Z = 0..hook_height
+        with BuildSketch(Plane.XY):
             insert(_make_c_hook_sketch(
                 x_outer=w_wall,
                 cy=cy,
@@ -167,7 +169,7 @@ def create_window_clip(cfg: Config) -> Part:
                 r_in=r_in,
                 sweep_deg=cfg.hook_sweep_deg,
             ))
-        extrude(amount=min(cfg.height, cfg.hook_height) if cfg.height == cfg.hook_height else cfg.height)
+        extrude(amount=cfg.hook_height)
 
     part = part_bp.part
     part.label = "WindowClip"
