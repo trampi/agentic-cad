@@ -1,0 +1,113 @@
+{
+  "config": {
+    "cable_width": 5.0,
+    "cable_height": 2.5,
+    "groove_clearance_w": 0.4,
+    "groove_clearance_h": 0.3,
+    "roof_thickness": 1.6,
+    "shoulder_width": 2.0,
+    "total_width": 45.0,
+    "edge_height": 0.6,
+    "crest_radius": 10.0,
+    "edge_radius": 0.5,
+    "segment_length": 230.0,
+    "segment_count": 5,
+    "cap_length": 60.0,
+    "cap_taper_length": 18.0,
+    "cap_corner_radius": 6.0,
+    "tab_offset": 9.0,
+    "tab_neck_width": 3.5,
+    "tab_head_diameter": 7.0,
+    "tab_head_offset": 4.5,
+    "tab_clearance": 0.2,
+    "tape_pocket_depth": 0.3,
+    "tape_width": 12.0,
+    "tape_inner_offset": 6.0,
+    "pocket_end_margin": 3.0,
+    "rib_count": 2,
+    "rib_depth": 0.3,
+    "rib_length": 2.0
+  },
+  "derived": {
+    "groove_width": 5.4,
+    "groove_height": 2.8,
+    "height": 4.4,
+    "ramp_angle_deg": 12.05,
+    "tab_reach": 8.0,
+    "pinch_width": 4.8,
+    "run_length": 1270.0,
+    "segment_print_length": 238.0,
+    "segment_fits_bed": true,
+    "cable_exit_length": 10.42,
+    "pocket_min_material": 1.261,
+    "pocket_min_material_ok": true
+  },
+  "parts": [
+    {
+      "name": "segment",
+      "bbox": {
+        "size_x": 238.0,
+        "size_y": 45.0,
+        "size_z": 4.4,
+        "min_x": 0.0,
+        "max_x": 238.0,
+        "min_z": 0.0,
+        "max_z": 4.4
+      },
+      "volume_mm3": 24888.7,
+      "solids": 1,
+      "valid": true,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "end_cap_male",
+      "bbox": {
+        "size_x": 68.0,
+        "size_y": 45.0,
+        "size_z": 4.4,
+        "min_x": -60.0,
+        "max_x": 8.0,
+        "min_z": 0.0,
+        "max_z": 4.4
+      },
+      "volume_mm3": 6253.0,
+      "solids": 1,
+      "valid": true,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "end_cap_female",
+      "bbox": {
+        "size_x": 60.0,
+        "size_y": 45.0,
+        "size_z": 4.4,
+        "min_x": 0.0,
+        "max_x": 60.0,
+        "min_z": 0.0,
+        "max_z": 4.4
+      },
+      "volume_mm3": 5689.8,
+      "solids": 1,
+      "valid": true,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}

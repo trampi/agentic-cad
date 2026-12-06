@@ -1,0 +1,56 @@
+{
+  "config": {
+    "window_width": 17.0,
+    "mouth_pinch": 0.3,
+    "clip_depth": 22.0,
+    "wall_thickness": 2.4,
+    "height": 20.0,
+    "hook_od": 16.0,
+    "hook_wall": 2.2,
+    "hook_height": 6.0,
+    "hook_sweep_deg": 220.0,
+    "l_leg_x": 21.0,
+    "l_leg_y": 15.7,
+    "l_wall": 1.9,
+    "l_hook_od": 11.4,
+    "l_hook_height": 4.0
+  },
+  "parts": [
+    {
+      "name": "window_clip",
+      "bbox": {
+        "size_x": 35.6,
+        "size_y": 26.8,
+        "size_z": 20.0,
+        "min_z": 0.0,
+        "max_z": 20.0
+      },
+      "volume_mm3": 3518.0,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_bracket",
+      "bbox": {
+        "size_x": 30.65,
+        "size_y": 18.84,
+        "size_z": 20.0,
+        "min_z": 0.0,
+        "max_z": 20.0
+      },
+      "volume_mm3": 1433.2,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
