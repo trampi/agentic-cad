@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """
-Parametric Window Hook & L-Bracket Project (build123d)
+Parametric Window Hook Project (build123d)
 Engineered for Autodesk Fusion STEP exchange and support-free FDM 3D printing.
 
 Parts:
   - window_clip : U-shaped spring-clip holder for a 17 mm window frame with an
                   enlarged C-hook (16 mm OD, 6 mm tall) for Christmas decorations.
-  - l_bracket   : Faithful parametric re-creation of the reference L-bracket
-                  corner hook (obj_1_Zusammenbau.stl).
 """
 
 import argparse
@@ -69,28 +67,6 @@ class Config:
     hook_sweep_deg: float = field(
         default=220.0,
         metadata={"label": "Hook Sweep Angle", "min": 160.0, "max": 250.0, "step": 5.0, "unit": "deg", "group": "Decoration Hook"},
-    )
-
-    # Re-created reference L-bracket parameters (obj_1_Zusammenbau.stl)
-    l_leg_x: float = field(
-        default=21.0,
-        metadata={"label": "L-Bracket Leg X", "min": 10.0, "max": 40.0, "step": 0.5, "unit": "mm", "group": "Reference L-Bracket"},
-    )
-    l_leg_y: float = field(
-        default=15.7,
-        metadata={"label": "L-Bracket Leg Y", "min": 10.0, "max": 40.0, "step": 0.5, "unit": "mm", "group": "Reference L-Bracket"},
-    )
-    l_wall: float = field(
-        default=1.9,
-        metadata={"label": "L-Bracket Wall", "min": 1.2, "max": 4.0, "step": 0.1, "unit": "mm", "group": "Reference L-Bracket"},
-    )
-    l_hook_od: float = field(
-        default=11.4,
-        metadata={"label": "L-Bracket Hook OD", "min": 8.0, "max": 20.0, "step": 0.2, "unit": "mm", "group": "Reference L-Bracket"},
-    )
-    l_hook_height: float = field(
-        default=4.0,
-        metadata={"label": "L-Bracket Hook Height", "min": 2.0, "max": 20.0, "step": 0.5, "unit": "mm", "group": "Reference L-Bracket"},
     )
 
     @property
@@ -191,47 +167,6 @@ def create_window_clip(cfg: Config) -> Part:
     return part
 
 
-def create_l_bracket(cfg: Config) -> Part:
-    """Re-create the reference L-shaped corner bracket with C-hook (obj_1_Zusammenbau.stl)."""
-    w = cfg.l_wall
-    lx = cfg.l_leg_x
-    ly = cfg.l_leg_y
-
-    with BuildPart() as part_bp:
-        # 1. L-shaped bracket wall
-        with BuildSketch(Plane.XY):
-            with BuildLine():
-                Polyline(
-                    (0.0, 0.0),
-                    (lx, 0.0),
-                    (lx, w),
-                    (w, w),
-                    (w, ly),
-                    (0.0, ly),
-                    close=True,
-                )
-            make_face()
-        extrude(amount=cfg.height)
-
-        # 2. Compact C-hook at Z = 0..l_hook_height
-        r_out = cfg.l_hook_od / 2.0
-        r_in = max(1.0, r_out - min(w - 0.15, w))
-        cy = ly - r_out * 0.45
-        with BuildSketch(Plane.XY):
-            insert(_make_c_hook_sketch(
-                x_wall=0.0,
-                cy=cy,
-                r_out=r_out,
-                r_in=r_in,
-                sweep_deg=215.0,
-            ))
-        extrude(amount=min(cfg.l_hook_height, cfg.height))
-
-    part = part_bp.part
-    part.label = "LBracket"
-    return part
-
-
 def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
     return [
@@ -243,15 +178,6 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "printable": True,
             "assembly_offset": (0.0, 0.0, 0.0),
             "exploded_offset": (0.0, 0.0, 0.0),
-        },
-        {
-            "name": "l_bracket",
-            "shape": create_l_bracket(cfg),
-            "color": (0.35, 0.50, 0.75),
-            "opacity": 1.0,
-            "printable": True,
-            "assembly_offset": (45.0, 0.0, 0.0),
-            "exploded_offset": (55.0, 0.0, 0.0),
         },
     ]
 
@@ -526,11 +452,11 @@ def render_all_views_for_model(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Parametric 17 mm Window Clip & L-Bracket Hook Generator (build123d)"
+        description="Parametric 17 mm Window Clip Hook Generator (build123d)"
     )
     parser.add_argument(
         "--part",
-        choices=["all", "window_clip", "l_bracket"],
+        choices=["all", "window_clip"],
         default="all",
         help="Build only a specific part (default: all)",
     )
@@ -599,8 +525,6 @@ def main():
     parts_to_build = []
     if args.part in ("all", "window_clip"):
         parts_to_build.append(("window_clip", create_window_clip, (0.20, 0.55, 0.45)))
-    if args.part in ("all", "l_bracket"):
-        parts_to_build.append(("l_bracket", create_l_bracket, (0.35, 0.50, 0.75)))
 
     for idx, (name, builder, color) in enumerate(parts_to_build, start=1):
         print(f"\n[{idx}/{len(parts_to_build)}] Building {name}...")
