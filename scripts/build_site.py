@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -595,6 +596,8 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Dict[str, Any]:
         shutil.copy2(spec_path, proj_out / "SPEC.md")
 
     (proj_out / "default_mesh.bin").write_bytes(mesh_bytes)
+    mesh_hash = hashlib.sha256(mesh_bytes).hexdigest()[:10]
+    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()[:10]
 
     thumb_rel = f"projects/{slug}/thumb.png"
     (proj_out / "thumb.png").write_bytes(render_isometric_png(svg_inputs))
@@ -608,8 +611,8 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Dict[str, Any]:
         "has_spec": has_spec,
         "thumb": thumb_rel,
         "photos": photos,
-        "model_url": f"projects/{slug}/model.py",
-        "mesh_url": f"projects/{slug}/default_mesh.bin",
+        "model_url": f"projects/{slug}/model.py?v={model_hash}",
+        "mesh_url": f"projects/{slug}/default_mesh.bin?v={mesh_hash}",
         "schema": schema,
         "default_config": asdict(cfg),
         "parts": part_metas,

@@ -916,7 +916,7 @@ async function initWorkspace(slug) {
     document.getElementById("wasm-hint").classList.remove("hidden");
   }
 
-  const manifestResp = await fetch(`./projects/${encodeURIComponent(slug)}/manifest.json`);
+  const manifestResp = await fetch(`./projects/${encodeURIComponent(slug)}/manifest.json`, { cache: "no-cache" });
   if (!manifestResp.ok) throw new Error(`Project '${slug}' not found (${manifestResp.status})`);
   const manifest = await manifestResp.json();
   if (viewToken !== activeViewToken) return;
