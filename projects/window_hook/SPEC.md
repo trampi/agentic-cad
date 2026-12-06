@@ -32,13 +32,13 @@ All primary parameters are stored in `Config` inside `model.py`.
 | Wall Thickness | `wall_thickness` | `1.7 mm` | `--wall` | Solid-perimeter wall thickness of the U-clip legs and back |
 | Clip Height | `height` | `6.0 mm` | `--height` | Extruded Z height of the clip (flush with hook) |
 | Hook Outer Diameter | `hook_od` | `16.0 mm` | `--hook-od` | Outer diameter of the `window_clip` C-hook |
-| Hook Wall Thickness | `hook_wall` | `1.6 mm` | — | Radial wall thickness of the `window_clip` C-hook |
+| Hook Wall Thickness | `hook_wall` | `1.7 mm` | — | Radial wall thickness of the `window_clip` C-hook (matches clip wall) |
 | Hook Height | `hook_height` | `6.0 mm` | `--hook-height` | Extruded Z height of the `window_clip` C-hook |
 | Hook Sweep Angle | `hook_sweep_deg` | `220.0 deg` | — | Angular span of the C-hook arc |
 
 ### Derived Properties (`@property` on `Config`)
 - `mouth_width`: `max(1.0, self.window_width - self.mouth_pinch)` — Effective U-clip opening width at the tips (`16.70 mm`).
-- `hook_id`: `max(1.0, self.hook_od - 2.0 * self.hook_wall)` — Inner diameter of the `window_clip` C-hook (`12.80 mm`).
+- `hook_id`: `max(1.0, self.hook_od - 2.0 * self.hook_wall)` — Inner diameter of the `window_clip` C-hook (`12.60 mm`).
 
 ---
 

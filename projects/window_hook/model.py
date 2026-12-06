@@ -57,7 +57,7 @@ class Config:
         metadata={"label": "Hook Outer Diameter", "min": 10.0, "max": 28.0, "step": 0.5, "unit": "mm", "group": "Decoration Hook", "cli": "--hook-od"},
     )
     hook_wall: float = field(
-        default=1.6,
+        default=1.7,
         metadata={"label": "Hook Wall Thickness", "min": 1.2, "max": 4.5, "step": 0.1, "unit": "mm", "group": "Decoration Hook"},
     )
     hook_height: float = field(
@@ -85,14 +85,14 @@ class Config:
 # ====================================================================
 
 def _make_c_hook_sketch(
-    x_wall: float,
+    x_outer: float,
     cy: float,
     r_out: float,
     r_in: float,
     sweep_deg: float,
 ) -> Sketch:
-    """Create a 2D C-hook annular sector sketch tangent to the outer wall x=x_wall."""
-    cx = x_wall - r_in
+    """Create a 2D C-hook annular sector tangent to a vertical leg at [0, x_outer], y=cy."""
+    cx = x_outer - r_out
     theta_start = 0.0
     theta_end = sweep_deg
 
@@ -119,48 +119,55 @@ def _make_c_hook_sketch(
 
 
 def create_window_clip(cfg: Config) -> Part:
-    """Create the 17 mm U-shaped spring-clip holder with enlarged Christmas decoration C-hook."""
+    """Create the 17 mm U-shaped spring-clip holder with constant-thickness corners and hook."""
     w_wall = cfg.wall_thickness
     w_in = cfg.window_width
-    pinch_half = cfg.mouth_pinch / 2.0
     y_top = w_wall + cfg.clip_depth
     x_outer_right = 2.0 * w_wall + w_in
 
+    r_out = cfg.hook_od / 2.0
+    r_in = max(1.0, r_out - w_wall)
+    cy = y_top - r_out * 0.5
+    r_corner_in = 0.6
+    r_corner_out = r_corner_in + w_wall
+
     with BuildPart() as part_bp:
-        # 1. U-shaped spring-clip body
+        # 1. U-shaped spring-clip body with concentric rounded bottom corners
         with BuildSketch(Plane.XY) as u_sk:
             with BuildLine():
                 Polyline(
                     (0.0, 0.0),
                     (x_outer_right, 0.0),
                     (x_outer_right, y_top),
-                    (w_wall + w_in - pinch_half, y_top),
+                    (w_wall + w_in - cfg.mouth_pinch, y_top),
                     (w_wall + w_in, w_wall),
                     (w_wall, w_wall),
-                    (w_wall + pinch_half, y_top),
-                    (0.0, y_top),
+                    (w_wall, cy),
+                    (0.0, cy),
                     close=True,
                 )
             make_face()
-            # Round the mouth tips for smooth window insertion
-            top_verts = [v for v in u_sk.vertices() if abs(v.Y - y_top) < 1e-3]
-            if top_verts:
-                fillet(top_verts, radius=min(0.6, w_wall * 0.3))
-        extrude(amount=cfg.height)
+            # Concentric bottom fillets eliminate corner gap-fill dots & stress risers
+            bot_outer = [v for v in u_sk.vertices() if abs(v.Y) < 1e-3]
+            if bot_outer:
+                fillet(bot_outer, radius=r_corner_out)
+            bot_inner = [v for v in u_sk.vertices() if abs(v.Y - w_wall) < 1e-3]
+            if bot_inner:
+                fillet(bot_inner, radius=r_corner_in)
+            # Round the right mouth tip for smooth window insertion
+            tip_verts = [v for v in u_sk.vertices() if abs(v.Y - y_top) < 1e-3]
+            if tip_verts:
+                fillet(tip_verts, radius=min(0.6, w_wall * 0.3))
 
-        # 2. Enlarged C-hook on the left outer leg at Z = 0..hook_height
-        r_out = cfg.hook_od / 2.0
-        r_in = max(1.0, r_out - min(cfg.hook_wall, w_wall - 0.1))
-        cy = y_top - r_out * 0.70
-        with BuildSketch(Plane.XY):
+            # 2. Seamless constant-thickness C-hook continuing directly from the left leg
             insert(_make_c_hook_sketch(
-                x_wall=0.0,
+                x_outer=w_wall,
                 cy=cy,
                 r_out=r_out,
                 r_in=r_in,
                 sweep_deg=cfg.hook_sweep_deg,
             ))
-        extrude(amount=min(cfg.hook_height, cfg.height))
+        extrude(amount=min(cfg.height, cfg.hook_height) if cfg.height == cfg.hook_height else cfg.height)
 
     part = part_bp.part
     part.label = "WindowClip"
