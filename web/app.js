@@ -403,10 +403,33 @@ function setKernelStatus(stage, text, showOverlay = false) {
   overlay.classList.toggle("hidden", !showOverlay);
 }
 
+function resetDeadWorker(statusMessage, rejectError = null) {
+  kernelInitializing = false;
+  buildInFlight = false;
+  pendingBuild = false;
+  kernelReady = false;
+  if (worker) {
+    worker.terminate();
+    worker = null;
+  }
+  if (rejectError) {
+    for (const [, entry] of pendingRequests.entries()) {
+      entry.reject(rejectError);
+    }
+    pendingRequests.clear();
+  }
+  const loadBtn = document.getElementById("load-kernel-btn");
+  if (loadBtn) {
+    loadBtn.textContent = "Enable Live Customizer (WASM)";
+    loadBtn.disabled = false;
+  }
+  setKernelStatus("err", statusMessage, false);
+}
+
 function ensureWorker() {
   if (worker) return worker;
 
-  worker = new Worker(new URL("./cad-worker.js", import.meta.url), { type: "module" });
+  worker = new Worker(new URL("./cad-worker.js?v=3", import.meta.url), { type: "module" });
   worker.onmessage = (event) => {
     const msg = event.data;
     if (msg.type === "status") {
@@ -451,33 +474,33 @@ function ensureWorker() {
     }
 
     if (msg.type === "error") {
+      const err = new Error(msg.message);
+      const isFatal = Boolean(msg.fatal) || /fatally failed/i.test(msg.message || "");
+      if (isFatal) {
+        rejectPending(msg.reqId, err);
+        resetDeadWorker(`Error: ${msg.message}`, err);
+        return;
+      }
       kernelInitializing = false;
       buildInFlight = false;
+      if (!kernelReady) {
+        const loadBtn = document.getElementById("load-kernel-btn");
+        if (loadBtn) {
+          loadBtn.textContent = "Enable Live Customizer (WASM)";
+          loadBtn.disabled = false;
+        }
+      }
       setKernelStatus("err", `Error: ${msg.message}`, false);
-      rejectPending(msg.reqId, new Error(msg.message));
+      rejectPending(msg.reqId, err);
     }
   };
 
   worker.onerror = (err) => {
     console.error("CAD worker error:", err);
-    kernelInitializing = false;
-    buildInFlight = false;
-    pendingBuild = false;
-    kernelReady = false;
     const detail =
       err?.message ||
       (err?.filename ? `${err.filename}:${err.lineno || 0}` : "failed to load or parse cad-worker.js");
-    if (worker) {
-      worker.terminate();
-      worker = null;
-    }
-    for (const [, entry] of pendingRequests.entries()) {
-      entry.reject(new Error(`Worker crashed: ${detail}`));
-    }
-    pendingRequests.clear();
-    document.getElementById("load-kernel-btn").textContent = "Enable Live Customizer (WASM)";
-    document.getElementById("load-kernel-btn").disabled = false;
-    setKernelStatus("err", `Worker crashed: ${detail}`, false);
+    resetDeadWorker(`Worker crashed: ${detail}`, new Error(`Worker crashed: ${detail}`));
   };
 
   worker.onmessageerror = (err) => {

@@ -1,6 +1,8 @@
 let pyodide = null;
 let initialized = false;
 let currentProjectSlug = null;
+let initPromise = null;
+let taskQueue = Promise.resolve();
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
 const WASM_CACHE_SCHEMA = "v2";
@@ -262,7 +264,7 @@ class _StubType(type):
     def __ror__(cls, other):
         return cls
 
-class _StubObj(metaclass=_StubType):
+class _StubObj:
     def __init__(self, name=""):
         self._name = name
     def __getattr__(self, k):
@@ -417,39 +419,60 @@ def export_assembly_step_bytes():
         return Path(f.name).read_bytes()
 `;
 
+function resetKernelState() {
+  pyodide = null;
+  initialized = false;
+  currentProjectSlug = null;
+  initPromise = null;
+}
+
+function isFatalPyodideError(err) {
+  if (pyodide?._api?.fatal_error) return true;
+  if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) return true;
+  if (err?.name === "ExitStatus") return true;
+  const text = err?.message || String(err || "");
+  return /fatally failed|Aborted\(|memory access out of bounds|out of memory|unreachable/i.test(text);
+}
+
 async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
-  if (initialized) return;
+  if (initialized && pyodide && !pyodide._api?.fatal_error) return;
+  if (pyodide?._api?.fatal_error) {
+    resetKernelState();
+  }
+  if (initPromise) return initPromise;
 
-  setActiveCacheVersion(pyodideVersion);
-  resetCacheStats();
-  await openWasmCache();
+  initPromise = (async () => {
+    try {
+      setActiveCacheVersion(pyodideVersion);
+      resetCacheStats();
+      await openWasmCache();
 
-  const cachedOcp = await hasCachedOcpWheel();
-  const baseUrl = `https://cdn.jsdelivr.net/pyodide/${pyodideVersion}/full/`;
-  emitStatus(
-    "busy",
-    cachedOcp
-      ? `Loading cached Pyodide (${pyodideVersion})…`
-      : `Loading Pyodide (${pyodideVersion})…`
-  );
+      const cachedOcp = await hasCachedOcpWheel();
+      const baseUrl = `https://cdn.jsdelivr.net/pyodide/${pyodideVersion}/full/`;
+      emitStatus(
+        "busy",
+        cachedOcp
+          ? `Loading cached Pyodide (${pyodideVersion})…`
+          : `Loading Pyodide (${pyodideVersion})…`
+      );
 
-  const mod = await import(`${baseUrl}pyodide.mjs`);
-  pyodide = await mod.loadPyodide({ indexURL: baseUrl });
+      const mod = await import(`${baseUrl}pyodide.mjs`);
+      pyodide = await mod.loadPyodide({ indexURL: baseUrl });
 
-  emitStatus("busy", "Loading micropip & numpy…");
-  await pyodide.loadPackage(["micropip", "numpy"]);
+      emitStatus("busy", "Loading micropip & numpy…");
+      await pyodide.loadPackage(["micropip", "numpy"]);
 
-  pyodide.runPython(BOOTSTRAP_PYTHON);
-  pyodide.globals.get("install_stubs")(extraDeps);
+      pyodide.runPython(BOOTSTRAP_PYTHON);
+      pyodide.globals.get("install_stubs")(extraDeps);
 
-  emitStatus(
-    "busy",
-    cachedOcp
-      ? "Loading cached OCP.wasm & build123d…"
-      : "Downloading OCP.wasm & build123d (~25 MB, cached once)…"
-  );
-  const purePkgs = ["build123d", "anytree>=2.8.0,<3", ...extraDeps];
-  await pyodide.runPythonAsync(`
+      emitStatus(
+        "busy",
+        cachedOcp
+          ? "Loading cached OCP.wasm & build123d…"
+          : "Downloading OCP.wasm & build123d (~25 MB, cached once)…"
+      );
+      const purePkgs = ["build123d", "anytree>=2.8.0,<3", ...extraDeps];
+      await pyodide.runPythonAsync(`
     import importlib
     import sys
     import micropip
@@ -519,7 +542,16 @@ async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
             importlib.invalidate_caches()
   `);
 
-  initialized = true;
+      initialized = true;
+    } catch (err) {
+      resetKernelState();
+      throw err;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
 }
 
 async function loadProject(slug, modelUrl, pyodideVersion, extraDeps) {
@@ -552,8 +584,7 @@ function takeAlignedBytes(pyVal) {
   return new Uint8Array(raw);
 }
 
-self.onmessage = async (event) => {
-  const msg = event.data;
+async function handleMessage(msg) {
   try {
     if (msg.type === "init") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
@@ -623,6 +654,9 @@ self.onmessage = async (event) => {
     }
 
     if (msg.type === "export_stl") {
+      if (!initialized || !pyodide) {
+        throw new Error("CAD kernel is not initialized");
+      }
       emitStatus("busy", `Exporting ${msg.partName}.stl…`);
       const fn = pyodide.globals.get("export_part_stl_bytes");
       const u8 = takeAlignedBytes(fn(msg.partName));
@@ -653,11 +687,21 @@ self.onmessage = async (event) => {
       );
     }
   } catch (err) {
+    const fatal = isFatalPyodideError(err);
+    if (fatal) {
+      resetKernelState();
+    }
     emitStatus("err", "Kernel Error");
     self.postMessage({
       type: "error",
       reqId: msg.reqId,
       message: err?.message || String(err),
+      fatal,
     });
   }
+}
+
+self.onmessage = (event) => {
+  const msg = event.data;
+  taskQueue = taskQueue.then(() => handleMessage(msg), () => handleMessage(msg));
 };
