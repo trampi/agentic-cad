@@ -1,0 +1,52 @@
+{
+  "config": {
+    "sled_width": 30.0,
+    "clearance": 0.4,
+    "cradle_length": 150.0,
+    "metal_frame_length": 95.0,
+    "base_thickness": 1.6,
+    "wall_height": 36.0,
+    "wall_thickness": 2.4,
+    "front_stop_height": 18.0,
+    "rear_lip_height": 6.0,
+    "lead_in_chamfer": 1.0,
+    "corner_radius": 4.0,
+    "pi_cable_gap": 15.0,
+    "gusset_height": 20.0,
+    "gusset_thickness": 2.4,
+    "ssd_thickness": 7.0,
+    "ssd_spine_gap": 2.0,
+    "ssd_support_height": 28.0,
+    "pi_length": 85.6,
+    "pi_width": 56.0,
+    "pi_clearance": 0.8,
+    "breadboard_length": 83.0,
+    "breadboard_width": 55.0,
+    "breadboard_clearance": 0.8,
+    "bb_ssd_margin": 15.0,
+    "pi_bb_gap": 12.0,
+    "pocket_rim_height": 6.0,
+    "pocket_wall_thickness": 2.4,
+    "lightweight": true
+  },
+  "parts": [
+    {
+      "name": "ssd_cradle",
+      "bbox": {
+        "size_x": 140.0,
+        "size_y": 163.0,
+        "size_z": 37.6,
+        "min_z": 0.0,
+        "max_z": 37.6
+      },
+      "volume_mm3": 58756.3,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
