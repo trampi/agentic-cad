@@ -1,6 +1,6 @@
 {
   "config": {
-    "width": 140.0,
+    "width": 230.0,
     "depth": 95.0,
     "rear_extension": 30.0,
     "floor_thickness": 4.0,
@@ -19,13 +19,13 @@
     {
       "name": "shelf",
       "bbox": {
-        "size_x": 140.0,
+        "size_x": 230.0,
         "size_y": 38.0,
         "size_z": 95.0,
         "min_z": 0.0,
         "max_z": 95.0
       },
-      "volume_mm3": 67508.9,
+      "volume_mm3": 96248.0,
       "bed_flat": true,
       "top_planar": true,
       "top_normal": [

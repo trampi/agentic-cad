@@ -28,8 +28,8 @@ from build123d import Shape
 class Config:
     # Tray dimensions (mm)
     width: float = field(
-        default=140.0,
-        metadata={"label": "Shelf Width", "min": 90.0, "max": 220.0, "step": 5.0, "unit": "mm", "group": "Tray", "cli": "--width"},
+        default=230.0,
+        metadata={"label": "Shelf Width", "min": 90.0, "max": 280.0, "step": 5.0, "unit": "mm", "group": "Tray", "cli": "--width"},
     )
     depth: float = field(
         default=95.0,
@@ -242,15 +242,15 @@ def create_shelf(cfg: Config) -> Part:
         outer_r = cfg.socket_outer_apothem
         _add_hex_sockets(cfg, sock_z)
 
-        # 4. Full-tray pointy-up honeycomb grid (rotation=30, clipped side half-hexes, gusset-safe)
+        # 4. Full-tray flat-top honeycomb grid (rotation=0, 30 deg walls + taut 6.35 mm bridges, clipped side half-hexes, gusset-safe)
         if cfg.hex_size > 0.0:
             z_start = lt + 3.0
             z_end = cfg.depth - lt - lh - 2.5
             usable_w = cfg.width - 2.0 * lt - 6.0
             r_flat = cfg.hex_size / 2.0
             r_point = r_flat / math.cos(math.radians(30.0))
-            pitch_x = cfg.hex_size + cfg.hex_rib
-            pitch_z = pitch_x * math.cos(math.radians(30.0))
+            pitch_z = cfg.hex_size + cfg.hex_rib
+            pitch_x = pitch_z * math.cos(math.radians(30.0))
 
             socket_z_bottom = sock_z - outer_r
             gusset_z_start = max(0.0, socket_z_bottom - cfg.socket_depth)
@@ -258,25 +258,23 @@ def create_shelf(cfg: Config) -> Part:
             excl_z_min = max(0.0, gusset_z_start - 2.0)
             excl_z_max = sock_z + outer_r + 2.5
 
-            if (z_end - z_start) >= 2.0 * r_point and usable_w >= cfg.hex_size:
-                # Align top row's pointed vertices cleanly near z_end (zero flat top bridges)
-                n_rows = int((z_end - z_start - 2.0 * r_point) // pitch_z) + 1
-                z_top_center = z_end - r_point
+            if (z_end - z_start) >= cfg.hex_size and usable_w >= 2.0 * r_point:
+                z_mid = (z_start + z_end) / 2.0
                 max_col = int((usable_w / 2.0) // pitch_x) + 1
+                max_row = int(((z_end - z_start) / 2.0 - r_flat) // pitch_z) + 1
 
                 centers = []
-                for row in range(n_rows):
-                    cz = z_top_center - row * pitch_z
-                    x_shift = (pitch_x / 2.0) if (row % 2 != 0) else 0.0
-                    for col in range(-max_col, max_col + 1):
-                        cx = col * pitch_x + x_shift
-                        # Allow partial/half hexes near X = ±usable_w/2 as long as >= 3.5 mm remains inside
-                        in_x = abs(cx) - r_flat <= usable_w / 2.0 - 3.5
-                        in_z = (cz - r_point >= z_start - 1e-6) and (cz + r_point <= z_end + 1e-6)
+                for col in range(-max_col, max_col + 1):
+                    cx = col * pitch_x
+                    z_shift = (pitch_z / 2.0) if (col % 2 != 0) else 0.0
+                    for row in range(-max_row, max_row + 1):
+                        cz = z_mid + row * pitch_z + z_shift
+                        in_x = abs(cx) - r_point <= usable_w / 2.0 - 4.0
+                        in_z = (cz - r_flat >= z_start - 1e-6) and (cz + r_flat <= z_end + 1e-6)
                         overlaps_gusset_or_socket = (
-                            abs(abs(cx) - cfg.prong_center_x) < (excl_rx + r_flat)
-                            and (cz + r_point) > excl_z_min
-                            and (cz - r_point) < excl_z_max
+                            abs(abs(cx) - cfg.prong_center_x) < (excl_rx + r_point)
+                            and (cz + r_flat) > excl_z_min
+                            and (cz - r_flat) < excl_z_max
                         )
                         if in_x and in_z and not overlaps_gusset_or_socket:
                             centers.append((cx, cz))
@@ -288,9 +286,9 @@ def create_shelf(cfg: Config) -> Part:
                                 radius=r_flat,
                                 side_count=6,
                                 major_radius=False,
-                                rotation=30,
+                                rotation=0,
                             )
-                        with Locations((0.0, (z_start + z_end) / 2.0)):
+                        with Locations((0.0, z_mid)):
                             Rectangle(usable_w, z_end - z_start + 2.0, mode=Mode.INTERSECT)
                     extrude(amount=-ft, mode=Mode.SUBTRACT)
 
