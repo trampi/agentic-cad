@@ -1,0 +1,56 @@
+{
+  "config": {
+    "width": 140.0,
+    "depth": 95.0,
+    "rear_extension": 30.0,
+    "floor_thickness": 4.0,
+    "lip_height": 8.0,
+    "lip_thickness": 3.0,
+    "corner_radius": 2.5,
+    "prong_inner_gap": 50.0,
+    "prong_flat_width": 8.0,
+    "clearance": 0.15,
+    "socket_depth": 26.0,
+    "socket_wall": 3.0,
+    "hex_size": 11.0,
+    "hex_rib": 3.0
+  },
+  "parts": [
+    {
+      "name": "shelf",
+      "bbox": {
+        "size_x": 140.0,
+        "size_y": 38.0,
+        "size_z": 95.0,
+        "min_z": 0.0,
+        "max_z": 95.0
+      },
+      "volume_mm3": 67508.9,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "fit_test",
+      "bbox": {
+        "size_x": 81.54,
+        "size_y": 30.0,
+        "size_z": 42.3,
+        "min_z": 0.0,
+        "max_z": 42.3
+      },
+      "volume_mm3": 30392.0,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
