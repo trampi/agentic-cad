@@ -338,8 +338,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.30, 0.65, 0.90),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (cfg.width / 2.0 + 60.0, 0.0, 0.0),
+            "exploded_offset": (cfg.width / 2.0 + 80.0, 0.0, 0.0),
         },
     ]
 
