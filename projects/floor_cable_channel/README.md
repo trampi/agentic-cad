@@ -1,15 +1,16 @@
 # Floor Cable Channel
 
-Low-profile, segmented floor cable cover for a flat 5.0 × 2.5 mm cable running diagonally (≈ 1.27 m) across a parquet floor. Printed in wood-filled PLA, joined with jigsaw puzzle tabs, and attached residue-free with a washi-tape + double-sided-tape sandwich.
+Low-profile, segmented floor cable cover for a flat 5.0 × 2.5 mm cable running diagonally (≈ 1.27 m) across a parquet floor. Printed in wood-filled PLA, joined with a wide central filleted dovetail, and attached residue-free with a washi-tape + double-sided-tape sandwich.
 
 Modeled in pure Python using [`build123d`](https://github.com/gumyr/build123d) for native STEP export (Autodesk Fusion) and STL export for FDM 3D printing.
 
 ## Features
 - 45 mm wide, 4.4 mm high "speed-bump" profile with ≈ 12° ramps feathering to 0.6 mm edges.
 - Open-bottom 5.4 × 2.8 mm groove (cable lies on the floor, roof bridges over it).
-- Jigsaw puzzle tabs (0.2 mm clearance) drop in from above, no added height.
-- Tapered end caps; the cable exits through the top of the taper, pinch ribs grip it.
-- 0.3 mm underside tape pockets so the tape sandwich keeps the part flush.
+- Wide central filleted dovetail joint (0.2 mm clearance) drops in from above, no added height.
+- Tapered end caps; the cable exits through the top of the taper.
+- Pinch ribs inside both segments and end caps grip the cable.
+- Completely flat underside for residue-free washi-tape + double-sided-tape mounting.
 
 ## Print List (Prusa Core One, 250 × 220 bed)
 | STL | Qty |
@@ -21,8 +22,8 @@ Modeled in pure Python using [`build123d`](https://github.com/gumyr/build123d) f
 ## Installation (floor-safe)
 1. Lay the cable in a straight line and mark the route.
 2. Stick two strips of low-tack washi/painter's tape (12 mm) along the route, 6–18 mm either side of the cable centreline.
-3. Put thin double-sided tape on top of the washi tape (or into the underside pockets).
-4. Lay the cable, press `end_cap_male`, the segments and `end_cap_female` over it, clicking the puzzle tabs together from above.
+3. Put thin double-sided tape on top of the washi tape (or on the flat underside of the parts).
+4. Lay the cable, press `end_cap_male`, the segments and `end_cap_female` over it, dropping the dovetail joints together from above.
 5. Removal: lift the parts and peel off the washi tape.
 
 ---

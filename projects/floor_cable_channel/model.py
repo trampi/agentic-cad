@@ -4,9 +4,10 @@ Floor Cable Channel (build123d)
 
 Low-profile, segmented floor cable cover for a flat 5.0 x 2.5 mm cable.
   - Open-bottom "speed-bump" profile (cable lies in a groove on the floor)
-  - Jigsaw puzzle tab joints between segments
-  - Tapered end caps with a top cable-exit slot and pinch ribs
-  - Underside tape pockets for a residue-free washi + double-sided tape sandwich
+  - Filleted drop-in dovetail joints between segments
+  - Tapered end caps with a top cable-exit slot
+  - Pinch ribs inside both segments and end caps to grip the cable
+  - Flat underside for residue-free washi + double-sided tape mounting
 
 Engineered for Autodesk Fusion STEP exchange and support-free FDM printing
 (Prusa Core One, wood-filled PLA).
@@ -104,50 +105,36 @@ class Config:
         metadata={"label": "Cap Tip Corner Radius", "min": 0.0, "max": 20.0, "step": 0.5, "unit": "mm", "group": "Layout"},
     )
 
-    # --- Jigsaw joint ---
-    tab_offset: float = field(
-        default=9.0,
-        metadata={"label": "Tab Lateral Offset", "min": 5.0, "max": 20.0, "step": 0.1, "unit": "mm", "group": "Joint"},
-    )
+    # --- Central filleted dovetail joint ---
     tab_neck_width: float = field(
-        default=3.5,
-        metadata={"label": "Tab Neck Width", "min": 2.0, "max": 8.0, "step": 0.1, "unit": "mm", "group": "Joint"},
+        default=20.0,
+        metadata={"label": "Dovetail Neck Width", "min": 10.0, "max": 30.0, "step": 0.5, "unit": "mm", "group": "Joint"},
     )
-    tab_head_diameter: float = field(
-        default=7.0,
-        metadata={"label": "Tab Head Diameter", "min": 3.0, "max": 12.0, "step": 0.1, "unit": "mm", "group": "Joint"},
+    tab_head_width: float = field(
+        default=25.0,
+        metadata={"label": "Dovetail Head Width", "min": 12.0, "max": 36.0, "step": 0.5, "unit": "mm", "group": "Joint"},
     )
-    tab_head_offset: float = field(
-        default=4.5,
-        metadata={"label": "Tab Head Offset", "min": 2.0, "max": 10.0, "step": 0.1, "unit": "mm", "group": "Joint"},
+    tab_reach: float = field(
+        default=9.0,
+        metadata={"label": "Dovetail Reach", "min": 4.0, "max": 18.0, "step": 0.5, "unit": "mm", "group": "Joint"},
+    )
+    tab_fillet_radius: float = field(
+        default=1.5,
+        metadata={"label": "Dovetail Fillet Radius", "min": 0.0, "max": 3.0, "step": 0.1, "unit": "mm", "group": "Joint"},
     )
     tab_clearance: float = field(
         default=0.2,
-        metadata={"label": "Tab Clearance (per side)", "min": 0.0, "max": 0.6, "step": 0.05, "unit": "mm", "group": "Joint", "cli": "--tab-clearance"},
+        metadata={"label": "Dovetail Clearance (per side)", "min": 0.0, "max": 0.6, "step": 0.05, "unit": "mm", "group": "Joint", "cli": "--tab-clearance"},
     )
 
-    # --- Tape pockets ---
-    tape_pocket_depth: float = field(
-        default=0.3,
-        metadata={"label": "Tape Pocket Depth", "min": 0.0, "max": 1.0, "step": 0.05, "unit": "mm", "group": "Tape", "cli": "--pocket-depth"},
-    )
-    tape_width: float = field(
-        default=12.0,
-        metadata={"label": "Tape Width", "min": 4.0, "max": 19.0, "step": 0.5, "unit": "mm", "group": "Tape", "cli": "--tape-width"},
-    )
-    tape_inner_offset: float = field(
-        default=6.0,
-        metadata={"label": "Tape Inner Offset", "min": 3.0, "max": 15.0, "step": 0.5, "unit": "mm", "group": "Tape"},
-    )
-    pocket_end_margin: float = field(
-        default=3.0,
-        metadata={"label": "Pocket End Margin", "min": 1.0, "max": 20.0, "step": 0.5, "unit": "mm", "group": "Tape"},
-    )
-
-    # --- Pinch ribs (end caps) ---
+    # --- Pinch ribs (segments & end caps) ---
     rib_count: int = field(
         default=2,
         metadata={"label": "Pinch Rib Pairs per Cap", "min": 0, "max": 6, "step": 1, "unit": "", "group": "Strain Relief"},
+    )
+    segment_rib_count: int = field(
+        default=4,
+        metadata={"label": "Pinch Rib Pairs per Segment", "min": 0, "max": 12, "step": 1, "unit": "", "group": "Strain Relief"},
     )
     rib_depth: float = field(
         default=0.3,
@@ -184,8 +171,9 @@ class Config:
         return math.degrees(math.atan(self.ramp_slope))
 
     @property
-    def tab_reach(self) -> float:
-        return self.tab_head_offset + self.tab_head_diameter / 2.0
+    def dovetail_angle(self) -> float:
+        """Per-side flare angle of the dovetail in degrees."""
+        return math.degrees(math.atan((self.tab_head_width - self.tab_neck_width) / (2.0 * self.tab_reach)))
 
     @property
     def socket_reach(self) -> float:
@@ -218,20 +206,6 @@ class Config:
         drop = self.height - self.groove_height
         return max(0.0, self.cap_taper_length - drop / self.cap_taper_slope)
 
-    def profile_height_at(self, y: float) -> float:
-        """Nominal top height of the cross-section at lateral position |y| (no fillets)."""
-        y = abs(y)
-        if y <= self.shoulder_y:
-            return self.height
-        return self.height - (y - self.shoulder_y) * self.ramp_slope
-
-    @property
-    def pocket_min_material(self) -> float:
-        """Thinnest material remaining above a tape pocket (at its outer edge)."""
-        if self.tape_pocket_depth <= 0.0:
-            return self.profile_height_at(self.tape_inner_offset + self.tape_width)
-        return self.profile_height_at(self.tape_inner_offset + self.tape_width) - self.tape_pocket_depth
-
 
 # ====================================================================
 # 2D PROFILE HELPERS
@@ -263,32 +237,45 @@ def _draw_channel_profile(cfg: Config, sk: BuildSketch):
         )
 
 
-def _draw_puzzle_tabs(cfg: Config, x_face: float, direction: float, grow: float, mode: Mode):
-    """Emit two jigsaw tabs (neck + round head) whose base lies on X = x_face.
+def _draw_dovetail_tabs(
+    cfg: Config, sk: BuildSketch, x_face: float, direction: float, grow: float, mode: Mode
+):
+    """Emit a single central filleted dovetail tab/socket centered on Y = 0.
 
-    direction = +1 -> tabs point toward +X, -1 -> toward -X.
+    direction = +1 -> dovetail points toward +X, -1 -> toward -X.
     grow      = outward offset (clearance) for socket cut-outs.
     """
-    neck_w = cfg.tab_neck_width + 2.0 * grow
-    head_d = cfg.tab_head_diameter + 2.0 * grow
-    x_head = x_face + direction * cfg.tab_head_offset
-    # Neck spans from 1 mm inside the body to the head centre
-    neck_len = cfg.tab_head_offset + 1.0
-    x_neck = x_face + direction * (cfg.tab_head_offset - 1.0) / 2.0
-    for y in (cfg.tab_offset, -cfg.tab_offset):
-        with Locations((x_neck, y)):
-            Rectangle(neck_len, neck_w, mode=mode)
-        with Locations((x_head, y)):
-            Circle(head_d / 2.0, mode=mode)
+    half_neck = cfg.tab_neck_width / 2.0 + grow
+    half_head = cfg.tab_head_width / 2.0 + grow
+    x_tip = x_face + direction * (cfg.tab_reach + grow)
+    with BuildLine() as dl:
+        Polyline(
+            (x_face, -half_neck),
+            (x_tip, -half_head),
+            (x_tip, half_head),
+            (x_face, half_neck),
+            close=True,
+        )
+    make_face(dl.edges(), mode=mode)
+
+    if cfg.tab_fillet_radius > 0.0:
+        tip_r = cfg.tab_fillet_radius + grow
+        root_r = min(cfg.tab_fillet_radius, 1.0) + grow
+        fillet(sk.vertices().filter_by(lambda v: abs(v.X - x_tip) < 1e-5), radius=tip_r)
+        fillet(
+            sk.vertices().filter_by(
+                lambda v: abs(v.X - x_face) < 1e-5 and abs(v.Y) < cfg.total_width / 2.0 - 0.5
+            ),
+            radius=root_r,
+        )
 
 
-def _draw_tape_pockets(cfg: Config, x0: float, x1: float):
-    """Emit the two underside tape pocket rectangles between x0 and x1."""
-    if cfg.tape_pocket_depth <= 0.0 or x1 - x0 <= 1.0:
-        return
-    yc = cfg.tape_inner_offset + cfg.tape_width / 2.0
-    with Locations(((x0 + x1) / 2.0, yc), ((x0 + x1) / 2.0, -yc)):
-        Rectangle(x1 - x0, cfg.tape_width)
+def _draw_pinch_ribs(cfg: Config, x0: float, x1: float, count: int):
+    """Emit symmetric pinch-rib rectangles inside an active BuildSketch."""
+    xs = [x0 + (x1 - x0) * (i + 1) / (count + 1) for i in range(count)]
+    yr = cfg.groove_width / 2.0 - cfg.rib_depth / 2.0
+    with Locations(*[(x, sy * yr) for x in xs for sy in (1.0, -1.0)]):
+        Rectangle(cfg.rib_length, cfg.rib_depth + 0.01)
 
 
 # ====================================================================
@@ -304,23 +291,19 @@ def create_segment(cfg: Config) -> Part:
             _draw_channel_profile(cfg, sk)
         extrude(amount=L + cfg.tab_reach)
 
-        # 2. Plan-view footprint (body + male tabs - female sockets), intersected
-        with BuildSketch(Plane.XY):
+        # 2. Plan-view footprint (body + male dovetails - female sockets), intersected
+        with BuildSketch(Plane.XY) as fp:
             with Locations((L / 2.0, 0.0)):
                 Rectangle(L, cfg.total_width)
-            _draw_puzzle_tabs(cfg, L, +1.0, 0.0, Mode.ADD)
-            _draw_puzzle_tabs(cfg, 0.0, +1.0, cfg.tab_clearance, Mode.SUBTRACT)
+            _draw_dovetail_tabs(cfg, fp, L, +1.0, 0.0, Mode.ADD)
+            _draw_dovetail_tabs(cfg, fp, 0.0, +1.0, cfg.tab_clearance, Mode.SUBTRACT)
         extrude(amount=cfg.height, mode=Mode.INTERSECT)
 
-        # 3. Underside tape pockets
-        if cfg.tape_pocket_depth > 0.0:
+        # 3. Pinch ribs inside the groove
+        if cfg.segment_rib_count > 0 and cfg.rib_depth > 0.0:
             with BuildSketch(Plane.XY):
-                _draw_tape_pockets(
-                    cfg,
-                    cfg.socket_reach + cfg.pocket_end_margin,
-                    L - cfg.pocket_end_margin,
-                )
-            extrude(amount=cfg.tape_pocket_depth, mode=Mode.SUBTRACT)
+                _draw_pinch_ribs(cfg, cfg.socket_reach + 3.0, L - 3.0, cfg.segment_rib_count)
+            extrude(amount=cfg.groove_height)
 
     part = bp.part
     part.label = "Segment"
@@ -353,9 +336,9 @@ def create_end_cap(cfg: Config, male: bool) -> Part:
                     radius=min(cfg.cap_corner_radius, cfg.total_width / 2.0 - 0.1),
                 )
             if male:
-                _draw_puzzle_tabs(cfg, 0.0, -1.0, 0.0, Mode.ADD)
+                _draw_dovetail_tabs(cfg, fp, 0.0, -1.0, 0.0, Mode.ADD)
             else:
-                _draw_puzzle_tabs(cfg, 0.0, +1.0, cfg.tab_clearance, Mode.SUBTRACT)
+                _draw_dovetail_tabs(cfg, fp, 0.0, +1.0, cfg.tab_clearance, Mode.SUBTRACT)
         extrude(amount=cfg.height, mode=Mode.INTERSECT)
 
         # 3. Side-view lengthwise taper (XZ profile extruded across the width)
@@ -380,22 +363,10 @@ def create_end_cap(cfg: Config, male: bool) -> Part:
         extrude(amount=cfg.total_width, both=True, mode=Mode.INTERSECT)
 
         # 4. Pinch ribs inside the groove (full-height zone only)
-        if cfg.rib_count > 0 and cfg.rib_depth > 0.0:
-            x0 = cfg.socket_reach + cfg.pocket_end_margin
-            x1 = cfg.cap_full_length - cfg.pocket_end_margin
-            xs = [x0 + (x1 - x0) * (i + 1) / (cfg.rib_count + 1) for i in range(cfg.rib_count)]
-            yr = cfg.groove_width / 2.0 - cfg.rib_depth / 2.0
+        if cfg.rib_count > 0 and cfg.rib_depth > 0.0 and cfg.cap_full_length - 3.0 > cfg.socket_reach + 3.0:
             with BuildSketch(Plane.XY):
-                with Locations(*[(x, sy * yr) for x in xs for sy in (1.0, -1.0)]):
-                    Rectangle(cfg.rib_length, cfg.rib_depth + 0.01)
+                _draw_pinch_ribs(cfg, cfg.socket_reach + 3.0, cfg.cap_full_length - 3.0, cfg.rib_count)
             extrude(amount=cfg.groove_height)
-
-        # 5. Underside tape pockets
-        if cfg.tape_pocket_depth > 0.0:
-            px0 = cfg.pocket_end_margin if male else cfg.socket_reach + cfg.pocket_end_margin
-            with BuildSketch(Plane.XY):
-                _draw_tape_pockets(cfg, px0, cfg.cap_full_length)
-            extrude(amount=cfg.tape_pocket_depth, mode=Mode.SUBTRACT)
 
     part = bp.part
     if male:
@@ -505,13 +476,12 @@ def derived_metrics(cfg: Config) -> Dict[str, Any]:
         "height": round(cfg.height, 3),
         "ramp_angle_deg": round(cfg.ramp_angle, 2),
         "tab_reach": round(cfg.tab_reach, 3),
+        "dovetail_angle_deg": round(cfg.dovetail_angle, 2),
         "pinch_width": round(cfg.pinch_width, 3),
         "run_length": round(cfg.run_length, 2),
         "segment_print_length": round(cfg.segment_print_length, 2),
         "segment_fits_bed": cfg.segment_print_length <= BED_X and cfg.total_width <= BED_Y,
         "cable_exit_length": round(cfg.cable_exit_length, 2),
-        "pocket_min_material": round(cfg.pocket_min_material, 3),
-        "pocket_min_material_ok": cfg.pocket_min_material >= 1.0,
     }
 
 
@@ -541,12 +511,11 @@ def print_metrics_report(metrics_list: List[Dict[str, Any]], cfg: Config):
     print("[FIT & FDM PRINTABILITY]")
     print(f"  • Groove           : {d['groove_width']:.2f} x {d['groove_height']:.2f} mm (cable {cfg.cable_width} x {cfg.cable_height})")
     print(f"  • Profile          : {cfg.total_width:.1f} mm wide x {d['height']:.2f} mm high, ramp {d['ramp_angle_deg']:.1f}°")
-    print(f"  • Pinch Ribs       : groove narrowed to {d['pinch_width']:.2f} mm in end caps")
-    print(f"  • Puzzle Tabs      : reach {d['tab_reach']:.2f} mm, clearance {cfg.tab_clearance:.2f} mm/side")
+    print(f"  • Pinch Ribs       : groove narrowed to {d['pinch_width']:.2f} mm ({cfg.segment_rib_count} seg / {cfg.rib_count} cap pairs)")
+    print(f"  • Dovetail Tabs    : reach {d['tab_reach']:.2f} mm, angle {d['dovetail_angle_deg']:.1f}°/side, clearance {cfg.tab_clearance:.2f} mm/side")
     print(f"  • Run Length       : {d['run_length']:.1f} mm (2 x {cfg.cap_length} cap + {cfg.segment_count} x {cfg.segment_length} seg)")
     print(f"  • Segment on Bed   : {d['segment_print_length']:.1f} x {cfg.total_width:.1f} mm vs {BED_X:.0f} x {BED_Y:.0f} -> {ok(d['segment_fits_bed'])}")
     print(f"  • Cable Exit Slot  : {d['cable_exit_length']:.1f} mm open at each cap tip")
-    print(f"  • Above Tape Pocket: min {d['pocket_min_material']:.2f} mm -> {ok(d['pocket_min_material_ok'])}")
     print("=" * 65)
 
 
@@ -704,9 +673,7 @@ def main():
     parser.add_argument("--segment-length", type=float, default=None, help="Segment body length in mm (default 230)")
     parser.add_argument("--segments", type=int, default=None, help="Number of segments (default 5)")
     parser.add_argument("--cap-length", type=float, default=None, help="End cap length in mm (default 60)")
-    parser.add_argument("--tab-clearance", type=float, default=None, help="Puzzle tab clearance per side in mm (default 0.2)")
-    parser.add_argument("--pocket-depth", type=float, default=None, help="Underside tape pocket depth in mm (default 0.3)")
-    parser.add_argument("--tape-width", type=float, default=None, help="Tape pocket width in mm (default 12)")
+    parser.add_argument("--tab-clearance", type=float, default=None, help="Dovetail clearance per side in mm (default 0.2)")
 
     args = parser.parse_args()
 
@@ -720,8 +687,6 @@ def main():
         "segment_count": args.segments,
         "cap_length": args.cap_length,
         "tab_clearance": args.tab_clearance,
-        "tape_pocket_depth": args.pocket_depth,
-        "tape_width": args.tape_width,
     }
     for key, val in overrides.items():
         if val is not None:
