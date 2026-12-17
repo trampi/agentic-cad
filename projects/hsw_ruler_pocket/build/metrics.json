@@ -1,0 +1,62 @@
+{
+  "config": {
+    "ruler1_width": 35.0,
+    "ruler1_depth": 17.0,
+    "ruler2_width": 25.0,
+    "ruler2_depth": 13.0,
+    "pocket_clearance": 1.0,
+    "pocket_height": 65.0,
+    "wall_thickness": 2.4,
+    "back_wall_thickness": 5.8,
+    "divider_thickness": 2.0,
+    "floor_thickness": 3.0,
+    "corner_radius": 2.0,
+    "dovetail_neck_width": 20.2,
+    "dovetail_depth": 3.5,
+    "dovetail_height": 25.0,
+    "dovetail_clearance": 0.3,
+    "hsw_cell_size": 20.0,
+    "plug_clearance": 0.15,
+    "plug_depth": 7.5,
+    "plug_snap_protrusion": 0.525,
+    "plug_center_z": 42.0
+  },
+  "parts": [
+    {
+      "name": "ruler_pocket",
+      "bbox": {
+        "size_x": 68.8,
+        "size_y": 26.2,
+        "size_z": 65.0,
+        "min_z": 0.0,
+        "max_z": 65.0
+      },
+      "volume_mm3": 42505.1,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "hsw_plug",
+      "bbox": {
+        "size_x": 27.2,
+        "size_y": 25.0,
+        "size_z": 11.0,
+        "min_z": 0.0,
+        "max_z": 11.0
+      },
+      "volume_mm3": 4427.5,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
