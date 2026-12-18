@@ -451,7 +451,7 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "opacity": 1.0,
             "printable": True,
             "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, -12.0, -12.0),
+            "exploded_offset": (0.0, 0.0, -28.0),
         },
         {
             "name": "hsw_double_insert",

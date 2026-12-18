@@ -368,7 +368,8 @@ def build_model_payload(params_json, tolerance=0.2):
 
     for item in parts:
         shape = item["shape"]
-        verts, tris = shape.tessellate(float(tolerance))
+        preview_shape = item.get("assembly_shape", shape)
+        verts, tris = preview_shape.tessellate(float(tolerance))
         pos_arr = array.array("f", [c for v in verts for c in (float(v.X), float(v.Y), float(v.Z))])
         idx_arr = array.array("I", [i for t in tris for i in (int(t[0]), int(t[1]), int(t[2]))])
 
@@ -408,7 +409,7 @@ def export_assembly_step_bytes():
     solids = []
     for p in _LAST_PARTS:
         off = p.get("assembly_offset", (0.0, 0.0, 0.0))
-        s = copy.copy(p["shape"])
+        s = copy.copy(p.get("assembly_shape", p["shape"]))
         if any(abs(v) > 1e-6 for v in off):
             s = s.move(build123d.Location(tuple(off)))
         s.label = p["name"]

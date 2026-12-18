@@ -192,7 +192,7 @@ def tessellate_parts_to_binary(
     render_inputs = []
 
     for item in parts:
-        shape = item["shape"]
+        shape = item.get("assembly_shape", item["shape"])
         verts, tris = shape.tessellate(tolerance)
         flat_verts = [coord for v in verts for coord in (float(v.X), float(v.Y), float(v.Z))]
         flat_tris = [idx for tri in tris for idx in (int(tri[0]), int(tri[1]), int(tri[2]))]
