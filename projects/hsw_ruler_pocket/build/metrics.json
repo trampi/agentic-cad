@@ -19,7 +19,9 @@
     "plug_clearance": 0.15,
     "plug_depth": 7.5,
     "plug_snap_protrusion": 0.525,
-    "plug_center_z": 42.0
+    "plug_center_z": 42.0,
+    "double_insert_pitch": 23.6,
+    "double_insert_flange_thickness": 2.5
   },
   "parts": [
     {
@@ -50,6 +52,24 @@
         "max_z": 11.0
       },
       "volume_mm3": 4427.5,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "hsw_double_insert",
+      "bbox": {
+        "size_x": 25.98,
+        "size_y": 46.1,
+        "size_z": 10.0,
+        "min_z": 0.0,
+        "max_z": 10.0
+      },
+      "volume_mm3": 6935.3,
       "bed_flat": true,
       "top_planar": true,
       "top_normal": [
