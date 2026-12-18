@@ -61,6 +61,24 @@
       ]
     },
     {
+      "name": "hsw_single_insert",
+      "bbox": {
+        "size_x": 25.98,
+        "size_y": 22.5,
+        "size_z": 10.0,
+        "min_z": 0.0,
+        "max_z": 10.0
+      },
+      "volume_mm3": 3449.8,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
       "name": "hsw_double_insert",
       "bbox": {
         "size_x": 25.98,

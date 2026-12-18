@@ -307,6 +307,28 @@ def create_hsw_plug(cfg: Config) -> Part:
     return part
 
 
+def create_hsw_single_insert(cfg: Config) -> Part:
+    """
+    Create the standalone single flat-top HSW insert with a solid hexagon center and no dovetails.
+    Based on insert-empty.step: 22.50 mm flat-to-flat flange (2.5 mm thick) + 7.5 mm snap barrel.
+    Print orientation: 2.5 mm flange flat on Z=0, compliant hex barrel extruding +Z.
+    """
+    flange_apothem = 11.25
+    flange_t = cfg.double_insert_flange_thickness
+
+    with BuildPart() as part_bp:
+        with BuildSketch(Plane.XY):
+            RegularPolygon(radius=flange_apothem, side_count=6, major_radius=False, rotation=0)
+        extrude(amount=flange_t)
+
+        barrel = _create_hsw_snap_barrel(cfg)
+        insert(barrel.moved(Location((0.0, 0.0, flange_t))))
+
+    part = part_bp.part
+    part.label = "HSW_SingleInsert"
+    return part
+
+
 def create_hsw_double_insert(cfg: Config) -> Part:
     """
     Create the standalone double flat-top HSW insert with solid hexagon centers and no dovetails.
@@ -429,6 +451,7 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
     pocket = create_ruler_pocket(cfg)
     plug = create_hsw_plug(cfg)
+    single_insert = create_hsw_single_insert(cfg)
     double_insert = create_hsw_double_insert(cfg)
     plug_mated = copy.copy(plug).move(
         Location((0.0, cfg.dovetail_depth, cfg.plug_center_z), (90.0, 0.0, 0.0))
@@ -452,6 +475,15 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "printable": True,
             "assembly_offset": (0.0, 0.0, 0.0),
             "exploded_offset": (0.0, 0.0, -28.0),
+        },
+        {
+            "name": "hsw_single_insert",
+            "shape": single_insert,
+            "color": (0.45, 0.60, 0.75),
+            "opacity": 1.0,
+            "printable": True,
+            "assembly_offset": (55.0, -40.0, 0.0),
+            "exploded_offset": (55.0, -40.0, 0.0),
         },
         {
             "name": "hsw_double_insert",
@@ -532,6 +564,7 @@ def print_metrics_report(metrics_list: List[Dict[str, Any]], cfg: Config):
     print(f"  • Pocket Envelope : {cfg.total_width:.2f} (W) x {cfg.pocket_outer_depth:.2f} (D) x {cfg.pocket_height:.2f} (H) mm")
     print(f"  • 45° Dovetail    : {cfg.dovetail_neck_width:.1f} -> {cfg.dovetail_base_width:.1f} mm (depth {cfg.dovetail_depth:.1f} mm, clearance {cfg.dovetail_clearance:.2f} mm / {normal_clr:.2f} mm normal)")
     print(f"  • HSW Single Plug : {2.0 * cfg.plug_apothem:.2f} mm barrel, {2.0 * cfg.plug_snap_peak_apothem:.2f} mm snap peak ({cfg.plug_depth:.1f} mm deep @ Z={cfg.plug_center_z:.1f} mm)")
+    print(f"  • HSW Single Ins. : {2.0 * cfg.plug_apothem:.2f} mm solid-core barrel, 22.50 mm flange ({cfg.double_insert_flange_thickness:.1f} mm thick, no dovetail)")
     print(f"  • HSW Double Ins. : 2x {2.0 * cfg.plug_apothem:.2f} mm solid-core barrels @ {cfg.double_insert_pitch:.1f} mm pitch, {cfg.double_insert_flange_thickness:.1f} mm flange (no dovetail)")
     print("=" * 65)
 
@@ -647,7 +680,7 @@ def main():
     )
     parser.add_argument(
         "--part",
-        choices=["all", "ruler_pocket", "hsw_plug", "hsw_double_insert", "assembly"],
+        choices=["all", "ruler_pocket", "hsw_plug", "hsw_single_insert", "hsw_double_insert", "assembly"],
         default="all",
         help="Build only a specific part (default: all)",
     )
@@ -734,10 +767,11 @@ def main():
     plug = None
     pocket_stl = b_dir / "ruler_pocket.stl"
     plug_stl = b_dir / "hsw_plug.stl"
+    single_stl = b_dir / "hsw_single_insert.stl"
     double_stl = b_dir / "hsw_double_insert.stl"
 
     if args.part in ("all", "ruler_pocket", "assembly"):
-        print("\n[1/4] Building ruler_pocket...")
+        print("\n[1/5] Building ruler_pocket...")
         pocket = create_ruler_pocket(cfg)
         if args.part in ("all", "ruler_pocket"):
             export_stl(pocket, str(pocket_stl))
@@ -751,7 +785,7 @@ def main():
             render_all_views_for_model("ruler_pocket", csg_text, p_dir, mode=args.views)
 
     if args.part in ("all", "hsw_plug", "assembly"):
-        print("\n[2/4] Building hsw_plug...")
+        print("\n[2/5] Building hsw_plug...")
         plug = create_hsw_plug(cfg)
         if args.part in ("all", "hsw_plug"):
             export_stl(plug, str(plug_stl))
@@ -764,8 +798,21 @@ def main():
             csg_text = f'color([0.85, 0.45, 0.20]) import("{plug_stl.resolve()}");'
             render_all_views_for_model("hsw_plug", csg_text, p_dir, mode=args.views)
 
+    if args.part in ("all", "hsw_single_insert"):
+        print("\n[3/5] Building hsw_single_insert...")
+        single_insert = create_hsw_single_insert(cfg)
+        export_stl(single_insert, str(single_stl))
+        print(f"  ✓ STL : {single_stl}")
+        if not args.fast:
+            step_path = b_dir / "hsw_single_insert.step"
+            export_step(single_insert, str(step_path))
+            print(f"  ✓ STEP: {step_path}")
+        metrics_list.append(analyze_part_geometry("hsw_single_insert", single_insert))
+        csg_text = f'color([0.45, 0.60, 0.75]) import("{single_stl.resolve()}");'
+        render_all_views_for_model("hsw_single_insert", csg_text, p_dir, mode=args.views)
+
     if args.part in ("all", "hsw_double_insert"):
-        print("\n[3/4] Building hsw_double_insert...")
+        print("\n[4/5] Building hsw_double_insert...")
         double_insert = create_hsw_double_insert(cfg)
         export_stl(double_insert, str(double_stl))
         print(f"  ✓ STL : {double_stl}")
@@ -778,7 +825,7 @@ def main():
         render_all_views_for_model("hsw_double_insert", csg_text, p_dir, mode=args.views)
 
     if args.part in ("all", "assembly"):
-        print("\n[4/4] Building assembly...")
+        print("\n[5/5] Building assembly...")
         assembly = create_assembly(pocket, plug, cfg)
         if not args.fast:
             asm_step = b_dir / "assembly.step"

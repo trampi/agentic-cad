@@ -4,9 +4,10 @@ A compact, slim, **100% support-free 2-piece Honeycomb Storage Wall (HSW)** vert
 
 ## Features
 
-- **3 Printable Parts**:
+- **4 Printable Parts**:
   - **`ruler_pocket`**: Dual-compartment slim pocket (`36 × 18 mm` and `26 × 18 mm` slots, `65.0 mm` tall) with a recessed bottom-entry `45°` dovetail slot (`20.2 → 27.2 mm`).
   - **`hsw_plug`**: Single flat-top RostaP-spec compliant snap-fit HSW hex plug (`19.70 mm` barrel, `20.75 mm` snap detents, solid core) on a `25.0 mm` tall `45°` dovetail slider.
+  - **`hsw_single_insert`**: Standalone single solid-filled flat-top HSW insert (`22.50 mm` flange, solid hex center, no dovetails).
   - **`hsw_double_insert`**: Standalone double flat-top HSW insert (`2×` solid-core hex cells at `23.6 mm` pitch, `2.5 mm` flange, no dovetails).
 - **Dual Divided Compartments**: Side-by-side `36 × 18 mm` and `26 × 18 mm` pockets (`1.0 mm` drop-in clearance) separated by a `2.0 mm` internal divider.
 - **Low-Profile Slim Front**: `65.0 mm` tall pocket with a flush `26.2 mm` outer depth so both the `240 mm` and `130 mm` rulers remain easy to grab.

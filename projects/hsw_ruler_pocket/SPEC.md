@@ -10,10 +10,11 @@ A compact, slim, **100% support-free Honeycomb Storage Wall (HSW)** vertical dro
 - **Ruler 1 (Left)**: `35.0 mm` wide × `17.0 mm` deep × `240.0 mm` high
 - **Ruler 2 (Right)**: `25.0 mm` wide × `13.0 mm` deep × `130.0 mm` high
 
-The project produces **3 printable parts** (plus the mated `assembly.step`):
+The project produces **4 printable parts** (plus the mated `assembly.step`):
 1. **`ruler_pocket`**: Dual-compartment slim pocket (`65.0 mm` tall) with a recessed bottom-entry `45°` dovetail slot (`20.2 → 27.2 mm`).
 2. **`hsw_plug`**: Single flat-top RostaP-spec compliant snap-fit HSW hex plug integrated onto a `45°` dovetail slider (`20.2 → 27.2 mm`, `25.0 mm` tall) for the `ruler_pocket` sliding slot.
-3. **`hsw_double_insert`**: Standalone double flat-top HSW insert (`2×` cells at `23.6 mm` pitch, `2.5 mm` flange, solid hexagon centers, **no dovetails**) for general HSW mounting/anchoring.
+3. **`hsw_single_insert`**: Standalone single solid-filled flat-top HSW insert (`22.50 mm` flange, solid hex center, **no dovetails**), based on `insert-empty.step`.
+4. **`hsw_double_insert`**: Standalone double flat-top HSW insert (`2×` cells at `23.6 mm` pitch, `2.5 mm` flange, solid hexagon centers, **no dovetails**).
 
 ---
 
@@ -23,6 +24,7 @@ The project produces **3 printable parts** (plus the mated `assembly.step`):
 | :--- | :--- | :--- |
 | `ruler_pocket` | `build/ruler_pocket.stl`, `build/ruler_pocket.step` | Dual-compartment slim pocket (`65.0 mm` tall, `2.0 mm` divider, `3.0 mm` floor) with a recessed `45°` blind dovetail slot (`5.8 mm` back wall, `45°` support-free roof stop). |
 | `hsw_plug` | `build/hsw_plug.stl`, `build/hsw_plug.step` | Single flat-top RostaP-spec compliant snap-fit HSW hex plug (`19.70 mm` barrel, `7.50 mm` depth, solid core, 6 flex beams + `20.75 mm` snap detents) on a `25.0 mm` tall `45°` dovetail slider. |
+| `hsw_single_insert` | `build/hsw_single_insert.stl`, `build/hsw_single_insert.step` | Single solid-filled flat-top RostaP-spec HSW insert (`22.50 mm` flange, `25.98 × 22.50 × 10.0 mm`, solid hex center, **no dovetails**). |
 | `hsw_double_insert` | `build/hsw_double_insert.stl`, `build/hsw_double_insert.step` | Double flat-top RostaP-spec HSW insert (`2×` solid-core hex barrels at `23.6 mm` pitch, `2.5 mm` connecting flange, `25.98 × 46.10 × 10.0 mm`, **no dovetails**). |
 | `assembly` | `build/assembly.step` | Combined mated assembly (`Assembly_HSW_RulerPocket`) of `ruler_pocket` + `hsw_plug` for Autodesk Fusion inspection. |
 
@@ -76,8 +78,9 @@ All primary parameters are stored in `Config` inside `model.py`.
 1. **Support-Free Printability (`≤ 45°` overhangs)**:
    - **`ruler_pocket`**: Printed upright on its flat floor (`Z_min == 0.0 mm`, `bed_flat == true`). Vertical walls, divider, and `45°` dovetail roof stop (`Z = 54.5 → 58.3 mm`).
    - **`hsw_plug`**: Printed flat on its `27.2 × 25.0 mm` dovetail face (`Z_min == 0.0 mm`, `bed_flat == true`), with the single flat-top RostaP hex barrel extruding vertically (`Z = 3.5 → 11.0 mm`).
+   - **`hsw_single_insert`**: Printed flat on its `2.5 mm` flange (`Z_min == 0.0 mm`, `bed_flat == true`), with the solid-core flat-top RostaP hex barrel extruding vertically (`Z = 2.5 → 10.0 mm`).
    - **`hsw_double_insert`**: Printed flat on its `2.5 mm` flange (`Z_min == 0.0 mm`, `bed_flat == true`), with both solid-core flat-top RostaP hex barrels extruding vertically (`Z = 2.5 → 10.0 mm`).
-2. **Top Surface Planarity**: All 3 parts have planar horizontal top faces (`top_normal == [0.0, 0.0, 1.0]`).
+2. **Top Surface Planarity**: All 4 parts have planar horizontal top faces (`top_normal == [0.0, 0.0, 1.0]`).
 3. **CAD Exchange**: Clean analytical B-Rep surfaces exported as individual STEP files plus `build/assembly.step` (`AP214`).
 
 ---
@@ -87,6 +90,7 @@ All primary parameters are stored in `Config` inside `model.py`.
 - **Automated Metrics (`build/metrics.json`)**:
   - `ruler_pocket`: `size_x == 68.8`, `size_y == 26.2`, `size_z == 65.0`, `min_z == 0.0`, `bed_flat == true`, `top_planar == true`.
   - `hsw_plug`: `size_x == 27.2`, `size_y == 25.0`, `size_z == 11.0`, `min_z == 0.0`, `bed_flat == true`, `top_planar == true`.
+  - `hsw_single_insert`: `size_x == 25.98`, `size_y == 22.50`, `size_z == 10.0`, `min_z == 0.0`, `bed_flat == true`, `top_planar == true`.
   - `hsw_double_insert`: `size_x == 25.98`, `size_y == 46.10`, `size_z == 10.0`, `min_z == 0.0`, `bed_flat == true`, `top_planar == true`.
 - **Assembly Fit**:
   - `hsw_plug` slides cleanly into `ruler_pocket`'s blind dovetail slot up to `Z = 54.5 mm` with `0.000 mm³` solid intersection.
