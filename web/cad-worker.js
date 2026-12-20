@@ -3,13 +3,38 @@ let initialized = false;
 let currentProjectSlug = null;
 let initPromise = null;
 let taskQueue = Promise.resolve();
+let currentPhase = "idle";
+let kernelMeta = null;
+let fatalErrorOccurred = false;
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
-const WASM_CACHE_SCHEMA = "v2";
-const IMMUTABLE_CACHE_PREFIXES = [
-  "https://cdn.jsdelivr.net/pyodide/",
-  "https://files.pythonhosted.org/",
-];
+const WASM_CACHE_SCHEMA = "v3";
+
+// Pinned defaults matching root requirements.txt (stamped automatically into
+// _site/cad-worker.js by scripts/build_site.py).
+const BUILD123D_SPEC = "build123d==0.13.0";
+const OCP_PYPI_SPEC = "cadquery-ocp-novtk-OCP.wasm>=8.0.1.1,<8.0.2";
+const OCP_INDEX_CANDIDATES = ["cadquery-ocp-novtk-OCP.wasm>=8.0.1.1,<8.0.2", "cadquery-ocp-novtk>=8.0.1.1,<8.0.2"];
+const ANYTREE_SPEC = "anytree==2.13.0";
+const TYPING_EXTENSIONS_SPEC = "typing_extensions==4.16.0";
+const BLOCKED_AUTO_INSTALL_PACKAGES = new Set([
+  "nanocct",
+  "OCP",
+  "cadquery_ocp",
+  "cadquery_ocp_novtk",
+  "vtk",
+  "vtkmodules",
+]);
+
+const TRUSTED_WHEEL_HOSTS = new Set([
+  "cdn.jsdelivr.net",
+  "files.pythonhosted.org",
+  "yeicor.github.io",
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
 const INDEX_CACHE_PREFIXES = [
   "https://pypi.org/pypi/",
   "https://pypi.org/simple/",
@@ -26,6 +51,45 @@ const cacheStats = {
   cachedBytes: 0,
   netBytes: 0,
 };
+
+function workerLog(level, phase, message, data = null) {
+  const prefix = `[CAD Worker][${phase}]`;
+  const consoleFn =
+    level === "error"
+      ? console.error
+      : level === "warn"
+        ? console.warn
+        : console.info;
+  if (data !== null && data !== undefined) {
+    consoleFn(prefix, message, data);
+  } else {
+    consoleFn(prefix, message);
+  }
+  try {
+    self.postMessage({
+      type: "log",
+      level,
+      phase,
+      message,
+      data,
+      ts: Date.now(),
+    });
+  } catch (_) {
+    // Ignore structured-clone failures on non-serializable log metadata
+    self.postMessage({
+      type: "log",
+      level,
+      phase,
+      message,
+      data: data ? String(data) : null,
+      ts: Date.now(),
+    });
+  }
+}
+
+function setPhase(phase) {
+  currentPhase = phase;
+}
 
 function resetCacheStats() {
   cacheStats.hits = 0;
@@ -47,13 +111,13 @@ async function evictStaleCacheBuckets(keepName, force = false) {
   lastEvictedFor = keepName;
   try {
     const names = await self.caches.keys();
-    await Promise.all(
-      names
-        .filter((name) => name.startsWith(WASM_CACHE_PREFIX) && name !== keepName)
-        .map((name) => self.caches.delete(name))
-    );
-  } catch (_) {
-    // Ignore storage enumeration failures
+    const stale = names.filter((name) => name.startsWith(WASM_CACHE_PREFIX) && name !== keepName);
+    if (stale.length > 0) {
+      workerLog("info", "cache", `Evicting ${stale.length} stale WASM cache bucket(s)`, stale);
+    }
+    await Promise.all(stale.map((name) => self.caches.delete(name)));
+  } catch (err) {
+    workerLog("warn", "cache", "Failed to enumerate CacheStorage buckets", String(err));
   }
 }
 
@@ -65,7 +129,8 @@ function openWasmCache() {
         const cache = await self.caches.open(activeCacheName);
         await evictStaleCacheBuckets(activeCacheName);
         return cache;
-      } catch (_) {
+      } catch (err) {
+        workerLog("warn", "cache", `CacheStorage unavailable (${activeCacheName})`, String(err));
         return null;
       }
     })();
@@ -77,6 +142,35 @@ function resolveRequestUrl(resource) {
   if (typeof resource === "string") return resource;
   if (typeof URL !== "undefined" && resource instanceof URL) return resource.href;
   return resource?.url || resource?.href || "";
+}
+
+function isWheelPathname(pathname) {
+  return pathname.toLowerCase().endsWith(".whl");
+}
+
+function classifyCachePolicy(reqUrl) {
+  let parsed;
+  try {
+    parsed = new URL(reqUrl);
+  } catch (_) {
+    return "bypass";
+  }
+
+  // Versioned Python wheels and Pyodide distribution assets are immutable:
+  // always serve them cache-first, even when hosted under yeicor.github.io/OCP.wasm/.
+  if (
+    reqUrl.startsWith("https://cdn.jsdelivr.net/pyodide/") ||
+    reqUrl.startsWith("https://files.pythonhosted.org/") ||
+    (TRUSTED_WHEEL_HOSTS.has(parsed.hostname) && isWheelPathname(parsed.pathname))
+  ) {
+    return "immutable";
+  }
+
+  if (INDEX_CACHE_PREFIXES.some((p) => reqUrl.startsWith(p))) {
+    return "index";
+  }
+
+  return "bypass";
 }
 
 function wheelPackageStem(urlStr) {
@@ -98,9 +192,15 @@ async function pruneOlderWheelVersions(cache, currentWheelUrl) {
     await Promise.all(
       keys
         .filter((req) => {
-          if (req.url === currentWheelUrl || !req.url.endsWith(".whl")) return false;
-          const fname = req.url.slice(req.url.lastIndexOf("/") + 1);
-          return fname.startsWith(stem);
+          if (req.url === currentWheelUrl) return false;
+          try {
+            const p = new URL(req.url).pathname;
+            if (!isWheelPathname(p)) return false;
+            const fname = p.slice(p.lastIndexOf("/") + 1);
+            return fname.startsWith(stem);
+          } catch (_) {
+            return false;
+          }
         })
         .map((req) => cache.delete(req))
     );
@@ -109,23 +209,60 @@ async function pruneOlderWheelVersions(cache, currentWheelUrl) {
   }
 }
 
+async function evictCachedWheelsMatching(substring) {
+  const cache = await openWasmCache();
+  if (!cache) return 0;
+  let removed = 0;
+  try {
+    const keys = await cache.keys();
+    for (const req of keys) {
+      if (!substring || req.url.includes(substring)) {
+        try {
+          if (isWheelPathname(new URL(req.url).pathname)) {
+            await cache.delete(req);
+            removed++;
+          }
+        } catch (_) {
+          // Ignore malformed URL
+        }
+      }
+    }
+  } catch (err) {
+    workerLog("warn", "cache", "Failed while evicting cached wheels", String(err));
+  }
+  return removed;
+}
+
 async function putCacheWithQuotaRetry(cache, cacheUrl, response) {
+  const isWheel = (() => {
+    try {
+      return isWheelPathname(new URL(cacheUrl).pathname);
+    } catch (_) {
+      return cacheUrl.endsWith(".whl");
+    }
+  })();
+
   try {
     await cache.put(cacheUrl, response.clone());
-    if (cacheUrl.endsWith(".whl")) {
+    if (isWheel) {
       await pruneOlderWheelVersions(cache, cacheUrl);
     }
     return true;
   } catch (err) {
     if (err?.name === "QuotaExceededError") {
+      workerLog("warn", "cache", `CacheStorage quota exceeded storing ${cacheUrl}; pruning stale entries`);
       try {
         await evictStaleCacheBuckets(activeCacheName, true);
         await pruneOlderWheelVersions(cache, cacheUrl);
-        await cache.put(cacheUrl, response.clone());
-        return true;
-      } catch (_) {
-        // Still over quota
+        if (!response.bodyUsed) {
+          await cache.put(cacheUrl, response.clone());
+          return true;
+        }
+      } catch (retryErr) {
+        workerLog("warn", "cache", "CacheStorage still over quota after pruning", String(retryErr));
       }
+    } else {
+      workerLog("warn", "cache", `CacheStorage put failed for ${cacheUrl}`, String(err));
     }
     return false;
   }
@@ -137,7 +274,11 @@ function installGlobalFetchCache() {
 
   self.fetch = async function cachedFetch(resource, init) {
     const reqUrl = resolveRequestUrl(resource);
-    const method = (init?.method || (typeof resource !== "string" && !(resource instanceof URL) && resource?.method) || "GET").toUpperCase();
+    const method = (
+      init?.method ||
+      (typeof resource !== "string" && !(resource instanceof URL) && resource?.method) ||
+      "GET"
+    ).toUpperCase();
     const hasRange = Boolean(
       (init?.headers && new Headers(init.headers).has("Range")) ||
       (typeof resource !== "string" && !(resource instanceof URL) && resource?.headers?.has("Range"))
@@ -147,9 +288,8 @@ function installGlobalFetchCache() {
       return rawFetch(resource, init);
     }
 
-    const isImmutable = IMMUTABLE_CACHE_PREFIXES.some((p) => reqUrl.startsWith(p));
-    const isIndex = !isImmutable && INDEX_CACHE_PREFIXES.some((p) => reqUrl.startsWith(p));
-    if (!isImmutable && !isIndex) {
+    const policy = classifyCachePolicy(reqUrl);
+    if (policy === "bypass") {
       return rawFetch(resource, init);
     }
 
@@ -158,9 +298,8 @@ function installGlobalFetchCache() {
       return rawFetch(resource, init);
     }
 
-    if (isIndex) {
-      // Network-first via browser HTTP cache so new library releases are picked up immediately;
-      // fall back to CacheStorage only if offline.
+    if (policy === "index") {
+      // Network-first for package index metadata; fall back to CacheStorage if offline.
       try {
         const fresh = await rawFetch(resource, init);
         if (fresh.status === 200 && fresh.type !== "opaque") {
@@ -168,6 +307,7 @@ function installGlobalFetchCache() {
         }
         return fresh;
       } catch (err) {
+        workerLog("warn", "fetch", `Network index fetch failed for ${reqUrl}; checking offline cache`, String(err));
         try {
           const fallback = await cache.match(reqUrl, { ignoreVary: true });
           if (fallback) return fallback;
@@ -178,18 +318,22 @@ function installGlobalFetchCache() {
       }
     }
 
+    // policy === "immutable": Cache-first
     try {
       const cached = await cache.match(reqUrl, { ignoreVary: true });
-      if (cached) {
+      if (cached && cached.status === 200) {
         cacheStats.hits++;
         cacheStats.cachedBytes += Number(cached.headers.get("content-length") || 0);
         return cached;
       }
-    } catch (_) {
-      // Fall through to network if CacheStorage read fails
+    } catch (err) {
+      workerLog("warn", "cache", `CacheStorage read failed for ${reqUrl}`, String(err));
     }
 
     const response = await rawFetch(resource, init);
+    if (!response.ok) {
+      workerLog("warn", "fetch", `HTTP ${response.status} fetching ${reqUrl}`);
+    }
     cacheStats.misses++;
     cacheStats.netBytes += Number(response.headers.get("content-length") || 0);
     if (response.status === 200 && response.type !== "opaque") {
@@ -206,7 +350,14 @@ async function hasCachedOcpWheel() {
   if (!cache) return false;
   try {
     const keys = await cache.keys();
-    return keys.some((req) => req.url.includes("cadquery_ocp_novtk") && req.url.endsWith(".whl"));
+    return keys.some((req) => {
+      try {
+        const p = new URL(req.url).pathname;
+        return req.url.includes("cadquery_ocp_novtk") && isWheelPathname(p);
+      } catch (_) {
+        return req.url.includes("cadquery_ocp_novtk") && req.url.endsWith(".whl");
+      }
+    });
   } catch (_) {
     return false;
   }
@@ -236,6 +387,7 @@ import array
 import copy
 import importlib
 import importlib.abc
+import importlib.metadata
 import importlib.util
 import json
 import sys
@@ -305,6 +457,49 @@ def install_stubs(extra_deps):
     roots = DEFAULT_STUB_ROOTS - set(extra_deps or [])
     sys.meta_path[:] = [f for f in sys.meta_path if not isinstance(f, _StubFinder)]
     sys.meta_path.insert(0, _StubFinder(roots))
+
+def install_wasm_geometry_guards():
+    import build123d
+    orig_intersect_axis = getattr(build123d.Plane, "_intersect_axis", None)
+    if callable(orig_intersect_axis) and not getattr(build123d.Plane, "_wasm_guarded", False):
+        def _safe_intersect_axis(self, axis):
+            res = orig_intersect_axis(self, axis)
+            if isinstance(res, (build123d.Vector, build123d.Axis)):
+                return res
+            if self.contains(axis):
+                return axis
+            denom = self.z_dir.dot(axis.direction)
+            if abs(denom) <= 1e-12:
+                return None
+            t = (self.origin - axis.position).dot(self.z_dir) / denom
+            return axis.position + axis.direction * t
+
+        build123d.Plane._intersect_axis = _safe_intersect_axis
+        build123d.Plane._wasm_guarded = True
+
+    # Self-test 2D rounded sketch + B-Rep extrusion before declaring kernel ready
+    with build123d.BuildPart() as _smoke_bp:
+        with build123d.BuildSketch():
+            build123d.RectangleRounded(20.0, 10.0, 2.0)
+        build123d.extrude(amount=2.0)
+    if _smoke_bp.part is None or _smoke_bp.part.volume <= 0:
+        raise RuntimeError("build123d WASM self-test failed: extruded volume <= 0")
+
+def collect_runtime_versions():
+    versions = {"python": sys.version.split()[0]}
+    for dist_name in (
+        "build123d",
+        "cadquery-ocp-novtk-OCP.wasm",
+        "cadquery-ocp-novtk",
+        "numpy",
+        "anytree",
+        "typing_extensions",
+    ):
+        try:
+            versions[dist_name] = importlib.metadata.version(dist_name)
+        except Exception:
+            pass
+    return json.dumps(versions)
 
 def load_project_source(source_text):
     proj_dir = Path(tempfile.gettempdir()) / "cad_project"
@@ -425,31 +620,52 @@ function resetKernelState() {
   initialized = false;
   currentProjectSlug = null;
   initPromise = null;
+  kernelMeta = null;
+  fatalErrorOccurred = false;
 }
 
 function isFatalPyodideError(err) {
-  if (pyodide?._api?.fatal_error) return true;
+  // Any failure while the kernel is not yet initialized leaves a partially-loaded
+  // Pyodide/Emscripten WASM instance in this worker; always mark fatal so the main
+  // thread terminates the dirty worker instead of leaking WASM heaps on retry.
+  if (!initialized || fatalErrorOccurred) return true;
   if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) return true;
   if (err?.name === "ExitStatus") return true;
   const text = err?.message || String(err || "");
-  return /fatally failed|Aborted\(|memory access out of bounds|out of memory|unreachable/i.test(text);
+  return /fatally failed|already fatally failed|Aborted\(|memory access out of bounds|out of memory|unreachable/i.test(text);
+}
+
+function isCorruptArchiveError(err) {
+  const text = `${err?.message || ""}\n${err?.stack || ""}`;
+  return /BadZipFile|not a zip file|EOFError|truncated|zlib\.error|corrupt/i.test(text);
 }
 
 async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
-  if (initialized && pyodide && !pyodide._api?.fatal_error) return;
-  if (pyodide?._api?.fatal_error) {
+  // Note: Pyodide's `_api.fatal_error` is a handler function (always truthy on
+  // healthy runtimes), not a boolean flag — never test it for truthiness.
+  if (initialized && pyodide && !fatalErrorOccurred) return;
+  if (fatalErrorOccurred) {
     resetKernelState();
   }
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
+    const tStart = performance.now();
     try {
+      setPhase("init:cache");
       setActiveCacheVersion(pyodideVersion);
       resetCacheStats();
       await openWasmCache();
 
       const cachedOcp = await hasCachedOcpWheel();
       const baseUrl = `https://cdn.jsdelivr.net/pyodide/${pyodideVersion}/full/`;
+      workerLog("info", "init:pyodide", `Starting Pyodide ${pyodideVersion} (cachedOcp=${cachedOcp})`, {
+        baseUrl,
+        cacheBucket: activeCacheName,
+        cacheAvailable: cacheStats.available,
+      });
+
+      setPhase("init:pyodide");
       emitStatus(
         "busy",
         cachedOcp
@@ -457,94 +673,168 @@ async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
           : `Loading Pyodide (${pyodideVersion})…`
       );
 
+      const tPy0 = performance.now();
       const mod = await import(`${baseUrl}pyodide.mjs`);
       pyodide = await mod.loadPyodide({ indexURL: baseUrl });
+      workerLog("info", "init:pyodide", `Pyodide runtime loaded in ${Math.round(performance.now() - tPy0)} ms`);
 
+      setPhase("init:core-pkgs");
       emitStatus("busy", "Loading micropip & numpy…");
+      const tPkg0 = performance.now();
       await pyodide.loadPackage(["micropip", "numpy"]);
+      workerLog("info", "init:core-pkgs", `Loaded micropip & numpy in ${Math.round(performance.now() - tPkg0)} ms`);
 
+      setPhase("init:bootstrap");
       pyodide.runPython(BOOTSTRAP_PYTHON);
-      pyodide.globals.get("install_stubs")(extraDeps);
+      const installStubsFn = pyodide.globals.get("install_stubs");
+      installStubsFn(extraDeps);
+      installStubsFn.destroy();
 
+      setPhase("init:ocp-build123d");
       emitStatus(
         "busy",
         cachedOcp
           ? "Loading cached OCP.wasm & build123d…"
           : "Downloading OCP.wasm & build123d (~25 MB, cached once)…"
       );
-      const purePkgs = ["build123d", "anytree>=2.8.0,<3", ...extraDeps];
+
+      const purePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
+      const blockedList = Array.from(BLOCKED_AUTO_INSTALL_PACKAGES);
+      const tOcp0 = performance.now();
+
       await pyodide.runPythonAsync(`
-    import importlib
-    import sys
-    import micropip
+import importlib
+import importlib.metadata
+import sys
+import micropip
 
-    async def _install_ocp_wasm():
-        attempts = []
-        try:
-            await micropip.install("cadquery-ocp-novtk-OCP.wasm", deps=False)
-            return
-        except Exception as exc:
-            attempts.append(f"PyPI cadquery-ocp-novtk-OCP.wasm: {exc}")
-
-        micropip.set_index_urls([
-            "https://yeicor.github.io/OCP.wasm/",
-            "https://pypi.org/simple/",
-        ])
-        for candidate in ("cadquery-ocp-novtk-OCP.wasm", "cadquery-ocp-novtk"):
-            try:
-                await micropip.install(candidate, deps=False)
-                return
-            except Exception as exc:
-                attempts.append(f"OCP.wasm index {candidate}: {exc}")
-
-        try:
-            from packaging.tags import sys_tags
-            tags = ", ".join(str(t) for t in list(sys_tags())[:6])
-        except Exception:
-            tags = "unknown"
-        raise RuntimeError(
-            "Unable to install a WebAssembly OCP wheel for this Pyodide runtime "
-            f"[{tags}]. Attempts: {' | '.join(attempts)}"
-        )
-
-    await _install_ocp_wasm()
-    await micropip.install(${JSON.stringify(purePkgs)}, deps=False)
-
-    # Pyodide may pre-bundle an older typing_extensions without sentinel (added in 4.16.0)
-    _need_te = False
+async def _install_with_custom_index(pkg_spec, index_urls):
     try:
-        import typing_extensions as _te
-        _need_te = not hasattr(_te, "sentinel")
-    except ImportError:
-        _need_te = True
+        await micropip.install(pkg_spec, deps=False, index_urls=index_urls)
+        return
+    except TypeError:
+        pass
+    micropip.set_index_urls(index_urls)
+    try:
+        await micropip.install(pkg_spec, deps=False)
+    finally:
+        micropip.set_index_urls("PYPI")
 
-    if _need_te:
+async def _install_ocp_wasm():
+    attempts = []
+    pypi_spec = ${JSON.stringify(OCP_PYPI_SPEC)}
+    try:
+        await micropip.install(pypi_spec, deps=False)
+        return f"pypi:{pypi_spec}"
+    except Exception as exc:
+        attempts.append(f"PyPI {pypi_spec}: {exc}")
+
+    ocp_indexes = [
+        "https://yeicor.github.io/OCP.wasm/",
+        "https://pypi.org/simple/",
+    ]
+    for candidate in ${JSON.stringify(OCP_INDEX_CANDIDATES)}:
         try:
-            await micropip.install("typing_extensions>=4.16.0,<5", deps=False, reinstall=True)
-        except TypeError:
-            await micropip.install("typing_extensions>=4.16.0,<5", deps=False)
-        sys.modules.pop("typing_extensions", None)
+            await _install_with_custom_index(candidate, ocp_indexes)
+            return f"ocp-index:{candidate}"
+        except Exception as exc:
+            attempts.append(f"OCP.wasm index {candidate}: {exc}")
 
-    importlib.invalidate_caches()
+    try:
+        from packaging.tags import sys_tags
+        tags = ", ".join(str(t) for t in list(sys_tags())[:6])
+    except Exception:
+        tags = "unknown"
+    raise RuntimeError(
+        "Unable to install a compatible WebAssembly OCP wheel for this Pyodide runtime "
+        f"[{tags}]. Attempts: {' | '.join(attempts)}"
+    )
+
+_ocp_source = await _install_ocp_wasm()
+await micropip.install(${JSON.stringify(purePkgs)}, deps=False)
+
+# Ensure typing_extensions matches the pinned requirement (Pyodide may pre-bundle an older copy)
+_te_spec = ${JSON.stringify(TYPING_EXTENSIONS_SPEC)}
+_need_te = False
+try:
     import typing_extensions as _te
-    if not hasattr(_te, "sentinel"):
-        raise RuntimeError(f"typing_extensions>=4.16.0 required (loaded from {getattr(_te, '__file__', '?')})")
-
-    # Verify import and auto-install any missing tiny pure-python package if needed
-    for _ in range(8):
+    _need_te = not hasattr(_te, "sentinel")
+    if not _need_te and "==" in _te_spec:
+        _want_te = _te_spec.split("==", 1)[1].strip()
         try:
-            import build123d
-            break
-        except ModuleNotFoundError as exc:
-            missing = (exc.name or "").split(".")[0]
-            if not missing:
-                raise
-            await micropip.install(missing, deps=False)
-            importlib.invalidate_caches()
-  `);
+            _need_te = importlib.metadata.version("typing_extensions") != _want_te
+        except Exception:
+            pass
+except ImportError:
+    _need_te = True
+
+if _need_te:
+    try:
+        await micropip.install(_te_spec, deps=False, reinstall=True)
+    except TypeError:
+        await micropip.install(_te_spec, deps=False)
+    sys.modules.pop("typing_extensions", None)
+
+importlib.invalidate_caches()
+import typing_extensions as _te
+if not hasattr(_te, "sentinel"):
+    raise RuntimeError(f"{_te_spec} required (loaded from {getattr(_te, '__file__', '?')})")
+
+# Verify import and auto-install only small pure-Python helper modules (never a second C++ kernel)
+_blocked = set(${JSON.stringify(blockedList)})
+for _ in range(6):
+    try:
+        import build123d
+        break
+    except ModuleNotFoundError as exc:
+        missing = (exc.name or "").split(".")[0]
+        if not missing or missing in _blocked:
+            raise RuntimeError(
+                f"build123d failed to import required module '{missing or exc.name}'. "
+                f"OCP source was '{_ocp_source}'. Refusing to load conflicting native package."
+            ) from exc
+        await micropip.install(missing, deps=False)
+        importlib.invalidate_caches()
+`);
+
+      workerLog(
+        "info",
+        "init:ocp-build123d",
+        `Installed OCP.wasm & build123d in ${Math.round(performance.now() - tOcp0)} ms`,
+        { ...cacheStats }
+      );
+
+      setPhase("init:selftest");
+      const guardFn = pyodide.globals.get("install_wasm_geometry_guards");
+      guardFn();
+      guardFn.destroy();
+
+      const verFn = pyodide.globals.get("collect_runtime_versions");
+      const versionsJson = takeJsValue(verFn());
+      verFn.destroy();
+      kernelMeta = JSON.parse(versionsJson);
 
       initialized = true;
+      setPhase("ready");
+      workerLog(
+        "info",
+        "init:ready",
+        `CAD kernel initialized in ${Math.round(performance.now() - tStart)} ms`,
+        { versions: kernelMeta, cache: { ...cacheStats } }
+      );
     } catch (err) {
+      if (isCorruptArchiveError(err)) {
+        const evicted = await evictCachedWheelsMatching("");
+        workerLog(
+          "warn",
+          "cache",
+          `Detected corrupt wheel archive during ${currentPhase}; evicted ${evicted} cached wheel(s) for clean retry`
+        );
+      }
+      workerLog("error", currentPhase, `Kernel initialization failed: ${err?.message || err}`, {
+        stack: err?.stack || null,
+        cache: { ...cacheStats },
+      });
       resetKernelState();
       throw err;
     } finally {
@@ -559,14 +849,20 @@ async function loadProject(slug, modelUrl, pyodideVersion, extraDeps) {
   await ensureKernel(pyodideVersion, extraDeps);
   if (currentProjectSlug === slug) return;
 
+  setPhase(`load-model:${slug}`);
   emitStatus("busy", `Loading ${slug}/model.py…`);
+  workerLog("info", `load-model:${slug}`, `Fetching ${modelUrl}`);
   const resp = await fetch(modelUrl);
   if (!resp.ok) throw new Error(`Failed to fetch ${modelUrl} (${resp.status})`);
   const sourceText = await resp.text();
   const loadFn = pyodide.globals.get("load_project_source");
-  loadFn(sourceText);
-  loadFn.destroy();
+  try {
+    loadFn(sourceText);
+  } finally {
+    loadFn.destroy();
+  }
   currentProjectSlug = slug;
+  workerLog("info", `load-model:${slug}`, `Loaded ${slug}/model.py (${sourceText.length} chars)`);
 }
 
 function takeJsValue(pyVal) {
@@ -589,19 +885,31 @@ async function handleMessage(msg) {
   try {
     if (msg.type === "init") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
+      setPhase("ready");
       emitStatus("ready", formatCacheReadyDetail());
-      self.postMessage({ type: "inited", reqId: msg.reqId, slug: msg.slug });
+      self.postMessage({
+        type: "inited",
+        reqId: msg.reqId,
+        slug: msg.slug,
+        versions: kernelMeta,
+        cacheStats: { ...cacheStats },
+      });
       return;
     }
 
     if (msg.type === "build") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
+      setPhase(`build:${msg.slug}`);
       emitStatus("busy", "Rebuilding B-Rep geometry…");
 
       const t0 = performance.now();
       const buildFn = pyodide.globals.get("build_model_payload");
-      const pyResult = buildFn(JSON.stringify(msg.params), msg.tolerance ?? 0.2);
-      buildFn.destroy();
+      let pyResult;
+      try {
+        pyResult = buildFn(JSON.stringify(msg.params), msg.tolerance ?? 0.2);
+      } finally {
+        buildFn.destroy();
+      }
 
       const pyParts = pyResult.get("parts");
       const metricsJson = takeJsValue(pyResult.get("metrics_json"));
@@ -638,7 +946,9 @@ async function handleMessage(msg) {
       pyResult.destroy();
 
       const elapsedMs = Math.round(performance.now() - t0);
+      setPhase("ready");
       emitStatus("ready", `Live CAD Ready (${elapsedMs} ms)`);
+      workerLog("info", `build:${msg.slug}`, `Rebuilt ${jsParts.length} part(s) in ${elapsedMs} ms`);
 
       self.postMessage(
         {
@@ -648,6 +958,8 @@ async function handleMessage(msg) {
           parts: jsParts,
           metrics: JSON.parse(metricsJson),
           elapsedMs,
+          versions: kernelMeta,
+          cacheStats: { ...cacheStats },
         },
         transferables
       );
@@ -658,10 +970,16 @@ async function handleMessage(msg) {
       if (!initialized || !pyodide) {
         throw new Error("CAD kernel is not initialized");
       }
+      setPhase(`export-stl:${msg.partName}`);
       emitStatus("busy", `Exporting ${msg.partName}.stl…`);
       const fn = pyodide.globals.get("export_part_stl_bytes");
-      const u8 = takeAlignedBytes(fn(msg.partName));
-      fn.destroy();
+      let u8;
+      try {
+        u8 = takeAlignedBytes(fn(msg.partName));
+      } finally {
+        fn.destroy();
+      }
+      setPhase("ready");
       emitStatus("ready", "Live CAD Ready");
       self.postMessage(
         { type: "exported", reqId: msg.reqId, filename: `${msg.partName}.stl`, bytes: u8, mime: "model/stl" },
@@ -672,15 +990,25 @@ async function handleMessage(msg) {
 
     if (msg.type === "export_step") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
+      setPhase(`export-step:${msg.slug}`);
       emitStatus("busy", "Exporting exact B-Rep STEP…");
       const buildFn = pyodide.globals.get("build_model_payload");
-      const pyRes = buildFn(JSON.stringify(msg.params), 0.5);
-      buildFn.destroy();
+      let pyRes;
+      try {
+        pyRes = buildFn(JSON.stringify(msg.params), 0.5);
+      } finally {
+        buildFn.destroy();
+      }
       pyRes.destroy();
 
       const fn = pyodide.globals.get("export_assembly_step_bytes");
-      const u8 = takeAlignedBytes(fn());
-      fn.destroy();
+      let u8;
+      try {
+        u8 = takeAlignedBytes(fn());
+      } finally {
+        fn.destroy();
+      }
+      setPhase("ready");
       emitStatus("ready", "Live CAD Ready");
       self.postMessage(
         { type: "exported", reqId: msg.reqId, filename: `${msg.slug}.step`, bytes: u8, mime: "application/step" },
@@ -688,15 +1016,31 @@ async function handleMessage(msg) {
       );
     }
   } catch (err) {
+    const failedPhase = currentPhase;
     const fatal = isFatalPyodideError(err);
+    const message = err?.message || String(err);
+    const stack = err?.stack || null;
+
+    workerLog("error", failedPhase, `Worker task '${msg?.type}' failed (fatal=${fatal}): ${message}`, {
+      reqId: msg?.reqId,
+      slug: msg?.slug || currentProjectSlug,
+      fatal,
+      versions: kernelMeta,
+      stack,
+    });
+
     if (fatal) {
       resetKernelState();
     }
+    setPhase("error");
     emitStatus("err", "Kernel Error");
     self.postMessage({
       type: "error",
       reqId: msg.reqId,
-      message: err?.message || String(err),
+      phase: failedPhase,
+      message,
+      stack,
+      versions: kernelMeta,
       fatal,
     });
   }

@@ -7,8 +7,8 @@ Parametric CAD and 3D-printing project modeled in pure Python using [`build123d`
 ## Quickstart
 
 ### Prerequisites
-- Python 3.10+
-- `build123d` and `Pillow`
+- Python 3.11–3.14
+- Pinned dependencies from the repository root [`requirements.txt`](../../requirements.txt) (`pip install -r ../../requirements.txt`)
 - `openscad` (optional, for automated multi-view preview renderings)
 
 ### Build Commands

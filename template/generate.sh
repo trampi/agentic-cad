@@ -44,7 +44,7 @@ done
 # Check build123d
 if ! python3 -c "import build123d" &>/dev/null; then
     echo -e "${RED}[Error] build123d is not installed.${NC}" >&2
-    echo "Install it with: pip install build123d" >&2
+    echo "Install pinned dependencies from repo root: pip install -r ../../requirements.txt" >&2
     exit 1
 fi
 
