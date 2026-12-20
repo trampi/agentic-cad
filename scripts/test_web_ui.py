@@ -84,11 +84,21 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
     import importlib.metadata
 
     expected = build_site.load_pinned_runtime_deps()
+    expected["pyodide"] = build_site.load_default_pyodide_version()
     manifest_deps = site_manifest.get("runtime_deps")
     if manifest_deps != expected:
         raise AssertionError(
             f"_site/manifest.json runtime_deps drift:\n  expected: {expected}\n  found:    {manifest_deps}"
         )
+
+    for js_path in (ROOT_DIR / "web" / "app.js", WEB_WORKER_PATH, site_dir / "app.js", site_dir / "cad-worker.js"):
+        js_src = js_path.read_text(encoding="utf-8")
+        if "./runtime-config.js" not in js_src:
+            raise AssertionError(f"Expected {js_path} to import DEFAULT_PYODIDE_VERSION from ./runtime-config.js")
+        if re.search(r'"v\d+\.\d+\.\d+"', js_src):
+            raise AssertionError(f"Hardcoded Pyodide version literal found in {js_path}; use web/runtime-config.js instead")
+
+    print(f"  ✓ Pyodide default single-sourced via web/runtime-config.js ({expected['pyodide']})")
 
     for worker_path in (WEB_WORKER_PATH, site_dir / "cad-worker.js"):
         src = worker_path.read_text(encoding="utf-8")

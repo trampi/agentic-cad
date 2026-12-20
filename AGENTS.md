@@ -25,7 +25,18 @@ This repository hosts a generalized **Parametric CAD & 3D-Printing Harness** eng
 .
 ├── AGENTS.md                        # Workspace-wide agent instructions & CAD standards
 ├── README.md                        # Repository overview, prerequisites & project index
+├── requirements.txt                 # Single-source runtime pins (local, CI & web WASM)
+├── requirements-ci.txt              # Extends requirements.txt with pinned Playwright for CI
 ├── .gitignore                       # Ignores _site/ and Python caches
+├── .github/workflows/pages.yml      # PR test + GitHub Pages build & deploy workflow
+├── scripts/
+│   ├── build_site.py                # Builds _site/, stamps runtime deps & asset hashes
+│   └── test_web_ui.py               # Offline worker contract + Playwright E2E slider test
+├── web/                             # Static Three.js + Pyodide (OCP.wasm) frontend
+│   ├── runtime-config.js            # Single source of truth for DEFAULT_PYODIDE_VERSION
+│   ├── index.html / styles.css
+│   ├── app.js / viewer.js
+│   └── cad-worker.js                # Pyodide + OCP.wasm worker & diagnostics
 ├── .agents/
 │   └── skills/
 │       └── new-project/
@@ -195,3 +206,27 @@ All CAD geometry in every project's `model.py` follows idiomatic **BREP modeling
 To start a new parametric CAD project:
 1. Use the **`new-project`** skill (`.agents/skills/new-project/SKILL.md`), which guides requirement gathering, copies `template/` to `projects/<project_name>/`, authors the initial `SPEC.md`, implements `model.py`, runs verification (`--fast --views quad` followed by `./generate.sh`), and hands off into the `SPEC.md`-synchronized iteration loop.
 2. Or manually copy `template/` into `projects/<project_name>/`, customize `SPEC.md`, `README.md`, and `model.py`, and run `./generate.sh`.
+
+---
+
+## 8. Dependency Pinning, Web WASM Customizer & CI Verification
+
+1. **Single-Source Dependency Pins**:
+   - Install local Python dependencies with `pip install -r requirements.txt` (Python 3.11–3.14). Do **not** run unpinned `pip install build123d`.
+   - Keep `build123d` pinned to `0.13.0` (paired with `cadquery-ocp-novtk>=8.0.1.1,<8.0.2`, matching desktop `8.0.1.1.0` and Pyodide `cadquery-ocp-novtk-OCP.wasm` `8.0.1.1.post*`). Do **not** bump to `build123d 0.15+` (`nanocct`) until a compatible Emscripten/Pyodide wheel exists — mixing `nanocct` and `cadquery-ocp-novtk-OCP.wasm` collides in WASM.
+   - CI extends `requirements.txt` via `requirements-ci.txt` (pinning `playwright`). `scripts/build_site.py` stamps those exact specs from `requirements.txt` into `_site/cad-worker.js` and `_site/manifest.json` (`runtime_deps`).
+   - `DEFAULT_PYODIDE_VERSION` lives solely in `web/runtime-config.js` — both `web/app.js` and `web/cad-worker.js` import it (do not duplicate the version string).
+
+2. **Web Worker Reliability Conventions (`web/cad-worker.js`)**:
+   - Never test `pyodide._api.fatal_error` for truthiness — in Pyodide it is a **handler function** (always truthy on healthy runtimes) and caused full kernel reloads on every slider rebuild. Use the explicit `fatalErrorOccurred` boolean instead.
+   - Keep each project's `model.py` self-contained (single file) because `cad-worker.js` fetches only that file per project.
+   - Keep `Pillow` (`PIL`) imports lazy inside CLI/collage helpers so `model.py` imports cleanly inside Pyodide.
+   - Any init failure must be treated as fatal so the main thread terminates the dirty worker rather than retrying `loadPyodide()` inside the same WASM heap.
+   - `scripts/build_site.py` automatically stamps SHA-256 `?v=<hash>` query strings onto `runtime-config.js`, `viewer.js`, `cad-worker.js`, `app.js`, and `styles.css` in `_site/`.
+
+3. **Verification Before Merging Web or Model Changes**:
+   ```bash
+   python3 scripts/build_site.py --out _site
+   python3 scripts/test_web_ui.py --site-dir _site --skip-browser  # Fast offline check across all projects
+   python3 scripts/test_web_ui.py --site-dir _site                 # Full Playwright + live WASM E2E test (run automatically in CI)
+   ```
