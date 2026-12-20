@@ -5,6 +5,7 @@ let initPromise = null;
 let taskQueue = Promise.resolve();
 let currentPhase = "idle";
 let kernelMeta = null;
+let fatalErrorOccurred = false;
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
 const WASM_CACHE_SCHEMA = "v3";
@@ -620,18 +621,18 @@ function resetKernelState() {
   currentProjectSlug = null;
   initPromise = null;
   kernelMeta = null;
+  fatalErrorOccurred = false;
 }
 
 function isFatalPyodideError(err) {
   // Any failure while the kernel is not yet initialized leaves a partially-loaded
   // Pyodide/Emscripten WASM instance in this worker; always mark fatal so the main
   // thread terminates the dirty worker instead of leaking WASM heaps on retry.
-  if (!initialized) return true;
-  if (pyodide?._api?.fatal_error) return true;
+  if (!initialized || fatalErrorOccurred) return true;
   if (typeof WebAssembly !== "undefined" && err instanceof WebAssembly.RuntimeError) return true;
   if (err?.name === "ExitStatus") return true;
   const text = err?.message || String(err || "");
-  return /fatally failed|Aborted\(|memory access out of bounds|out of memory|unreachable/i.test(text);
+  return /fatally failed|already fatally failed|Aborted\(|memory access out of bounds|out of memory|unreachable/i.test(text);
 }
 
 function isCorruptArchiveError(err) {
@@ -640,8 +641,10 @@ function isCorruptArchiveError(err) {
 }
 
 async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
-  if (initialized && pyodide && !pyodide._api?.fatal_error) return;
-  if (pyodide?._api?.fatal_error) {
+  // Note: Pyodide's `_api.fatal_error` is a handler function (always truthy on
+  // healthy runtimes), not a boolean flag — never test it for truthiness.
+  if (initialized && pyodide && !fatalErrorOccurred) return;
+  if (fatalErrorOccurred) {
     resetKernelState();
   }
   if (initPromise) return initPromise;
