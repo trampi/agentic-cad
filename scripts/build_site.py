@@ -717,16 +717,50 @@ def stamp_worker_runtime_deps(worker_path: Path, runtime_deps: Dict[str, Any]) -
     worker_path.write_text(text, encoding="utf-8")
 
 
+def load_default_pyodide_version(runtime_config_path: Path | None = None) -> str:
+    """Read `DEFAULT_PYODIDE_VERSION` from `web/runtime-config.js`."""
+    rc_path = runtime_config_path or (WEB_DIR / "runtime-config.js")
+    if not rc_path.is_file():
+        raise FileNotFoundError(f"Missing runtime config file: {rc_path}")
+    text = rc_path.read_text(encoding="utf-8")
+    m = re.search(
+        r'^export\s+const\s+DEFAULT_PYODIDE_VERSION\s*=\s*["\']([^"\']+)["\']\s*;',
+        text,
+        flags=re.MULTILINE,
+    )
+    if not m:
+        raise ValueError(f"Could not locate DEFAULT_PYODIDE_VERSION in {rc_path}")
+    return m.group(1)
+
+
 def stamp_frontend_asset_hashes(out_dir: Path) -> None:
     """Stamp content-hash query parameters onto emitted frontend JS/CSS assets."""
+    runtime_config_path = out_dir / "runtime-config.js"
     styles_path = out_dir / "styles.css"
     viewer_path = out_dir / "viewer.js"
     worker_path = out_dir / "cad-worker.js"
     app_path = out_dir / "app.js"
     index_path = out_dir / "index.html"
 
+    rc_hash = _short_sha256(runtime_config_path) if runtime_config_path.is_file() else None
+
+    if worker_path.is_file() and rc_hash:
+        worker_text = worker_path.read_text(encoding="utf-8")
+        worker_text = re.sub(
+            r'(["\'])\./runtime-config\.js(?:\?v=[^"\']+)?\1',
+            f'"./runtime-config.js?v={rc_hash}"',
+            worker_text,
+        )
+        worker_path.write_text(worker_text, encoding="utf-8")
+
     if app_path.is_file():
         app_text = app_path.read_text(encoding="utf-8")
+        if rc_hash:
+            app_text = re.sub(
+                r'(["\'])\./runtime-config\.js(?:\?v=[^"\']+)?\1',
+                f'"./runtime-config.js?v={rc_hash}"',
+                app_text,
+            )
         if viewer_path.is_file():
             v_hash = _short_sha256(viewer_path)
             app_text = re.sub(
@@ -769,6 +803,7 @@ def build_site(out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     runtime_deps = load_pinned_runtime_deps()
+    runtime_deps["pyodide"] = load_default_pyodide_version()
 
     # Copy shared web frontend
     if not WEB_DIR.is_dir():

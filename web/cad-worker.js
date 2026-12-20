@@ -1,3 +1,5 @@
+import { DEFAULT_PYODIDE_VERSION } from "./runtime-config.js";
+
 let pyodide = null;
 let initialized = false;
 let currentProjectSlug = null;
@@ -640,7 +642,7 @@ function isCorruptArchiveError(err) {
   return /BadZipFile|not a zip file|EOFError|truncated|zlib\.error|corrupt/i.test(text);
 }
 
-async function ensureKernel(pyodideVersion = "v314.0.7", extraDeps = []) {
+async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps = []) {
   // Note: Pyodide's `_api.fatal_error` is a handler function (always truthy on
   // healthy runtimes), not a boolean flag — never test it for truthiness.
   if (initialized && pyodide && !fatalErrorOccurred) return;

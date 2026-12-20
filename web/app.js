@@ -1,10 +1,11 @@
 import { CadViewer, buildBinaryStlFromMesh } from "./viewer.js";
+import { DEFAULT_PYODIDE_VERSION } from "./runtime-config.js";
 
 function getQueryParams() {
   const sp = new URLSearchParams(window.location.search);
   return {
     slug: sp.get("project"),
-    pyodideVersion: sp.get("pyodide") || "v314.0.7",
+    pyodideVersion: sp.get("pyodide") || DEFAULT_PYODIDE_VERSION,
   };
 }
 
