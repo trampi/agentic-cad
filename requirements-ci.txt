@@ -1,0 +1,6 @@
+# CI & browser E2E test dependencies (extends runtime pins in requirements.txt).
+-r requirements.txt
+
+# Pin Playwright so bundled Chromium + SwiftShader behavior stays reproducible in CI.
+# Note: Playwright 1.65+ bundles Node.js 26 on Linux, which requires libatomic1.
+playwright==1.65.3

@@ -640,11 +640,135 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Dict[str, Any]:
     }
 
 
+def _short_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+def load_pinned_runtime_deps(requirements_path: Path | None = None) -> Dict[str, Any]:
+    """
+    Parse root `requirements.txt` as the single source of truth for CAD dependency
+    pins shared across local installs, CI, and the browser Pyodide worker.
+    """
+    req_path = requirements_path or (ROOT_DIR / "requirements.txt")
+    if not req_path.is_file():
+        raise FileNotFoundError(f"Missing dependency file: {req_path}")
+
+    parsed: Dict[str, str] = {}
+    for raw_line in req_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        m = re.match(r"^([A-Za-z0-9_.-]+)(.+)$", line)
+        if not m:
+            raise ValueError(f"Invalid requirement line in {req_path}: {raw_line!r}")
+        pkg = m.group(1).lower().replace("-", "_")
+        spec = m.group(2).strip()
+        parsed[pkg] = spec
+
+    required = ("build123d", "cadquery_ocp_novtk", "anytree", "typing_extensions")
+    missing = [pkg for pkg in required if pkg not in parsed]
+    if missing:
+        raise ValueError(f"Missing required pinned package(s) in {req_path}: {', '.join(missing)}")
+
+    ocp_constraint = parsed["cadquery_ocp_novtk"]
+    build123d_spec = f"build123d{parsed['build123d']}"
+    ocp_wasm_spec = f"cadquery-ocp-novtk-OCP.wasm{ocp_constraint}"
+    ocp_index_spec = f"cadquery-ocp-novtk{ocp_constraint}"
+    anytree_spec = f"anytree{parsed['anytree']}"
+    typing_extensions_spec = f"typing_extensions{parsed['typing_extensions']}"
+
+    return {
+        "build123d": build123d_spec,
+        "ocp_pypi": ocp_wasm_spec,
+        "ocp_index_candidates": [ocp_wasm_spec, ocp_index_spec],
+        "anytree": anytree_spec,
+        "typing_extensions": typing_extensions_spec,
+    }
+
+
+def stamp_worker_runtime_deps(worker_path: Path, runtime_deps: Dict[str, Any]) -> None:
+    """Stamp pinned dependency constants from `requirements.txt` into emitted cad-worker.js."""
+    if not worker_path.is_file():
+        raise FileNotFoundError(f"Missing emitted worker file: {worker_path}")
+
+    replacements = {
+        "BUILD123D_SPEC": json.dumps(runtime_deps["build123d"]),
+        "OCP_PYPI_SPEC": json.dumps(runtime_deps["ocp_pypi"]),
+        "OCP_INDEX_CANDIDATES": json.dumps(runtime_deps["ocp_index_candidates"]),
+        "ANYTREE_SPEC": json.dumps(runtime_deps["anytree"]),
+        "TYPING_EXTENSIONS_SPEC": json.dumps(runtime_deps["typing_extensions"]),
+    }
+
+    text = worker_path.read_text(encoding="utf-8")
+    for const_name, js_literal in replacements.items():
+        pattern = rf"^const {const_name} = .*;$"
+        new_text, count = re.subn(
+            pattern,
+            f"const {const_name} = {js_literal};",
+            text,
+            flags=re.MULTILINE,
+        )
+        if count != 1:
+            raise RuntimeError(
+                f"Expected exactly 1 declaration for '{const_name}' in {worker_path}, found {count}"
+            )
+        text = new_text
+
+    worker_path.write_text(text, encoding="utf-8")
+
+
+def stamp_frontend_asset_hashes(out_dir: Path) -> None:
+    """Stamp content-hash query parameters onto emitted frontend JS/CSS assets."""
+    styles_path = out_dir / "styles.css"
+    viewer_path = out_dir / "viewer.js"
+    worker_path = out_dir / "cad-worker.js"
+    app_path = out_dir / "app.js"
+    index_path = out_dir / "index.html"
+
+    if app_path.is_file():
+        app_text = app_path.read_text(encoding="utf-8")
+        if viewer_path.is_file():
+            v_hash = _short_sha256(viewer_path)
+            app_text = re.sub(
+                r'(["\'])\./viewer\.js(?:\?v=[^"\']+)?\1',
+                f'"./viewer.js?v={v_hash}"',
+                app_text,
+            )
+        if worker_path.is_file():
+            w_hash = _short_sha256(worker_path)
+            app_text = re.sub(
+                r'(["\'])\./cad-worker\.js(?:\?v=[^"\']+)?\1',
+                f'"./cad-worker.js?v={w_hash}"',
+                app_text,
+            )
+        app_path.write_text(app_text, encoding="utf-8")
+
+    if index_path.is_file():
+        index_text = index_path.read_text(encoding="utf-8")
+        if styles_path.is_file():
+            s_hash = _short_sha256(styles_path)
+            index_text = re.sub(
+                r'(["\'])\./styles\.css(?:\?v=[^"\']+)?\1',
+                f'"./styles.css?v={s_hash}"',
+                index_text,
+            )
+        if app_path.is_file():
+            a_hash = _short_sha256(app_path)
+            index_text = re.sub(
+                r'(["\'])\./app\.js(?:\?v=[^"\']+)?\1',
+                f'"./app.js?v={a_hash}"',
+                index_text,
+            )
+        index_path.write_text(index_text, encoding="utf-8")
+
+
 def build_site(out_dir: Path) -> Path:
     """Build the complete static site into `out_dir`."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    runtime_deps = load_pinned_runtime_deps()
 
     # Copy shared web frontend
     if not WEB_DIR.is_dir():
@@ -655,6 +779,8 @@ def build_site(out_dir: Path) -> Path:
             shutil.copytree(item, target)
         else:
             shutil.copy2(item, target)
+    stamp_worker_runtime_deps(out_dir / "cad-worker.js", runtime_deps)
+    stamp_frontend_asset_hashes(out_dir)
 
     # Build project bundles
     project_cards: List[Dict[str, Any]] = []
@@ -675,6 +801,7 @@ def build_site(out_dir: Path) -> Path:
     site_manifest = {
         "repo_title": "Parametric CAD Showcase",
         "repo_subtitle": "Single-source Python (build123d) models — instant 3D preview & client-side WASM customizer.",
+        "runtime_deps": runtime_deps,
         "projects": project_cards,
     }
     (out_dir / "manifest.json").write_text(

@@ -8,12 +8,12 @@ A generalized multi-project CAD workspace engineered for **Agentic Coding**, **s
 
 ## Prerequisites
 
-- Python 3.10+
-- `build123d` and `Pillow`
+- Python 3.11–3.14
+- Pinned CAD & site dependencies in [`requirements.txt`](requirements.txt) (`build123d==0.13.0`, `cadquery-ocp-novtk>=8.0.1.1,<8.0.2`, `anytree==2.13.0`, `typing_extensions==4.16.0`, `pillow==13.0.0`) — shared across local, CI, and the browser Pyodide worker
 - `openscad` (optional, used strictly as a headless renderer for multi-view preview PNGs)
 
 ```bash
-pip install build123d pillow
+pip install -r requirements.txt
 ```
 
 ---
@@ -24,6 +24,7 @@ pip install build123d pillow
 - [`template/`](template/): Canonical project template (`generate.sh`, `clean.sh`, `model.py`, `SPEC.md`, `README.md`).
 - [`web/`](web/): Static Three.js + Pyodide (`OCP.wasm`) gallery & parametric 3D customizer frontend.
 - [`scripts/build_site.py`](scripts/build_site.py): Static site builder emitting `_site/` for local preview (`--serve`) or GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
+- [`scripts/test_web_ui.py`](scripts/test_web_ui.py): Automated worker contract & Playwright headless Chromium E2E test verifying live WASM slider rebuilds and `CacheStorage` reloads.
 - [`.agents/skills/new-project/SKILL.md`](.agents/skills/new-project/SKILL.md): Skill for scaffolding and implementing new CAD projects from `template/`.
 - `projects/`: Individual parametric CAD projects:
   - [`projects/hose_hook/`](projects/hose_hook/): Reference project — Universal Wall Mount & Quick-Release Hose Hook (`wall_mount`, `hose_hook`, `assembly`).
@@ -41,6 +42,10 @@ Live preview: <https://trampi.github.io/agentic-cad/>
 # Build static gallery, default meshes, thumbnails, and parameter schemas into _site/
 python3 scripts/build_site.py --out _site --serve
 # Open http://127.0.0.1:8000/ in your browser
+
+# Run automated web customizer & Playwright E2E slider tests (use --skip-browser for fast offline checks)
+# Requires: pip install -r requirements-ci.txt && python3 -m playwright install chromium
+python3 scripts/test_web_ui.py --site-dir _site
 ```
 
 To include real-life photos of printed parts in the web showcase, add `.jpg`/`.png`/`.webp` images (plus an optional `captions.json` mapping filenames to captions) under `projects/<name>/photos/`. Keep raw photos stripped of EXIF metadata before committing; `build_site.py` also strips EXIF, auto-orients, and generates web thumbnails during the site build.

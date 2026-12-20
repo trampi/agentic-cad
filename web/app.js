@@ -31,11 +31,127 @@ let lightboxReturnFocus = null;
 let worker = null;
 let kernelReady = false;
 let kernelInitializing = false;
+let kernelInitFailed = false;
 let buildInFlight = false;
 let pendingBuild = false;
 let debounceTimer = null;
 let reqCounter = 0;
 const pendingRequests = new Map();
+
+const MAX_DEBUG_LOGS = 250;
+const bootTimeMs = performance.now();
+const cadDebug = {
+  logs: [],
+  initAttempts: 0,
+  buildCount: 0,
+  kernelVersions: null,
+  cacheStats: null,
+  lastError: null,
+  get kernelReady() {
+    return kernelReady;
+  },
+  get kernelInitializing() {
+    return kernelInitializing;
+  },
+  get kernelInitFailed() {
+    return kernelInitFailed;
+  },
+  dump() {
+    const lines = [
+      `URL: ${window.location.href}`,
+      `User-Agent: ${navigator.userAgent}`,
+      `Project: ${projectManifest?.slug || "(gallery)"}`,
+      `Pyodide: ${pyodideVersion}`,
+      `Kernel state: ready=${kernelReady} initializing=${kernelInitializing} initFailed=${kernelInitFailed} initAttempts=${this.initAttempts} buildCount=${this.buildCount}`,
+      `Kernel versions: ${this.kernelVersions ? JSON.stringify(this.kernelVersions) : "(not loaded)"}`,
+      `Cache stats: ${this.cacheStats ? JSON.stringify(this.cacheStats) : "(none)"}`,
+      `Current params: ${JSON.stringify(currentParams)}`,
+    ];
+    if (this.lastError) {
+      lines.push(
+        "",
+        `--- Last Error (${this.lastError.phase || "unknown"}) ---`,
+        this.lastError.message || "(no message)"
+      );
+      if (this.lastError.stack && this.lastError.stack !== this.lastError.message) {
+        lines.push(this.lastError.stack);
+      }
+    }
+    lines.push("", "--- Recent Diagnostic Log ---");
+    for (const entry of this.logs.slice(-60)) {
+      const extra = entry.data ? ` | ${JSON.stringify(entry.data)}` : "";
+      lines.push(`[+${entry.elapsedS}s][${entry.source}:${entry.level}][${entry.phase}] ${entry.message}${extra}`);
+    }
+    return lines.join("\n");
+  },
+};
+
+window.__cadDebug = cadDebug;
+
+function recordLog(source, level, phase, message, data = null) {
+  const elapsedS = ((performance.now() - bootTimeMs) / 1000).toFixed(2);
+  const entry = {
+    ts: Date.now(),
+    elapsedS,
+    source,
+    level,
+    phase: phase || "general",
+    message: String(message || ""),
+    data,
+  };
+  cadDebug.logs.push(entry);
+  if (cadDebug.logs.length > MAX_DEBUG_LOGS) {
+    cadDebug.logs.splice(0, cadDebug.logs.length - MAX_DEBUG_LOGS);
+  }
+  if (source === "ui") {
+    const prefix = `[CAD UI][${entry.phase}]`;
+    const fn = level === "error" ? console.error : level === "warn" ? console.warn : console.info;
+    if (data !== null && data !== undefined) {
+      fn(prefix, entry.message, data);
+    } else {
+      fn(prefix, entry.message);
+    }
+  }
+}
+
+function summarizeErrorMessage(rawMessage) {
+  const lines = String(rawMessage || "Unknown CAD kernel error")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return "Unknown CAD kernel error";
+  // Python tracebacks end with the actual ExceptionType: message on the final line
+  if (lines.some((l) => l.startsWith("Traceback (most recent call last):"))) {
+    return lines[lines.length - 1];
+  }
+  return lines[0];
+}
+
+function showErrorBanner({ title, phase, message, stack = null }) {
+  const summary = summarizeErrorMessage(message);
+  cadDebug.lastError = {
+    title,
+    phase: phase || "unknown",
+    summary,
+    message: String(message || summary),
+    stack,
+    slug: projectManifest?.slug || null,
+    params: { ...currentParams },
+    ts: Date.now(),
+  };
+
+  const banner = document.getElementById("error-banner");
+  if (!banner) return;
+  document.getElementById("error-banner-title").textContent = phase ? `${title} (${phase})` : title;
+  document.getElementById("error-banner-summary").textContent = summary;
+  document.getElementById("error-banner-trace").textContent = cadDebug.dump();
+  banner.classList.remove("hidden");
+}
+
+function hideErrorBanner() {
+  const banner = document.getElementById("error-banner");
+  if (banner) banner.classList.add("hidden");
+}
 
 function isModifiedClick(event) {
   return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
@@ -403,11 +519,15 @@ function setKernelStatus(stage, text, showOverlay = false) {
   overlay.classList.toggle("hidden", !showOverlay);
 }
 
-function resetDeadWorker(statusMessage, rejectError = null) {
+function resetDeadWorker(statusMessage, rejectError = null, { markInitFailed = false } = {}) {
   kernelInitializing = false;
   buildInFlight = false;
-  pendingBuild = false;
   kernelReady = false;
+  if (markInitFailed) {
+    kernelInitFailed = true;
+  } else {
+    pendingBuild = false;
+  }
   if (worker) {
     worker.terminate();
     worker = null;
@@ -420,7 +540,9 @@ function resetDeadWorker(statusMessage, rejectError = null) {
   }
   const loadBtn = document.getElementById("load-kernel-btn");
   if (loadBtn) {
-    loadBtn.textContent = "Enable Live Customizer (WASM)";
+    loadBtn.textContent = kernelInitFailed
+      ? "Retry Live Customizer (WASM)"
+      : "Enable Live Customizer (WASM)";
     loadBtn.disabled = false;
   }
   setKernelStatus("err", statusMessage, false);
@@ -429,9 +551,15 @@ function resetDeadWorker(statusMessage, rejectError = null) {
 function ensureWorker() {
   if (worker) return worker;
 
-  worker = new Worker(new URL("./cad-worker.js?v=3", import.meta.url), { type: "module" });
+  recordLog("ui", "info", "worker", "Spawning CAD Web Worker");
+  worker = new Worker(new URL("./cad-worker.js", import.meta.url), { type: "module" });
   worker.onmessage = (event) => {
     const msg = event.data;
+    if (msg.type === "log") {
+      recordLog("worker", msg.level || "info", msg.phase || "worker", msg.message, msg.data);
+      return;
+    }
+
     if (msg.type === "status") {
       setKernelStatus(msg.stage, msg.detail, msg.stage === "busy");
       return;
@@ -440,6 +568,15 @@ function ensureWorker() {
     if (msg.type === "inited") {
       kernelReady = true;
       kernelInitializing = false;
+      kernelInitFailed = false;
+      cadDebug.lastError = null;
+      if (msg.versions) cadDebug.kernelVersions = msg.versions;
+      if (msg.cacheStats) cadDebug.cacheStats = msg.cacheStats;
+      hideErrorBanner();
+      recordLog("ui", "info", "init", `Kernel ready for '${msg.slug}'`, {
+        versions: msg.versions || null,
+        cacheStats: msg.cacheStats || null,
+      });
       document.getElementById("load-kernel-btn").textContent = "CAD Kernel Loaded";
       document.getElementById("load-kernel-btn").disabled = true;
       document.getElementById("wasm-hint").classList.add("hidden");
@@ -453,6 +590,11 @@ function ensureWorker() {
 
     if (msg.type === "built") {
       buildInFlight = false;
+      cadDebug.buildCount++;
+      cadDebug.lastError = null;
+      if (msg.versions) cadDebug.kernelVersions = msg.versions;
+      if (msg.cacheStats) cadDebug.cacheStats = msg.cacheStats;
+      hideErrorBanner();
       resolvePending(msg.reqId, msg);
       if (projectManifest && (!msg.slug || msg.slug === projectManifest.slug)) {
         lastBuildFromWasm = true;
@@ -469,45 +611,71 @@ function ensureWorker() {
     }
 
     if (msg.type === "exported") {
+      hideErrorBanner();
       resolvePending(msg.reqId, msg);
       return;
     }
 
     if (msg.type === "error") {
+      const phase = msg.phase || (kernelReady ? "build" : "init");
       const err = new Error(msg.message);
-      const isFatal = Boolean(msg.fatal) || /fatally failed/i.test(msg.message || "");
+      err.phase = phase;
+      err.workerStack = msg.stack || null;
+
+      const wasInit = !kernelReady;
+      const isFatal = wasInit || Boolean(msg.fatal) || /fatally failed/i.test(msg.message || "");
+      const title = wasInit ? "Kernel Initialization Failed" : "Geometry Rebuild Failed";
+      const shortStatus = wasInit ? "Kernel Error — see sidebar" : "Build Error — see sidebar";
+
+      recordLog("ui", "error", phase, `${title}: ${summarizeErrorMessage(msg.message)}`, {
+        fatal: isFatal,
+        fullMessage: msg.message,
+        stack: msg.stack || null,
+      });
+
       if (isFatal) {
         rejectPending(msg.reqId, err);
-        resetDeadWorker(`Error: ${msg.message}`, err);
+        resetDeadWorker(shortStatus, err, { markInitFailed: true });
+        showErrorBanner({ title, phase, message: msg.message, stack: msg.stack });
         return;
       }
+
       kernelInitializing = false;
       buildInFlight = false;
-      if (!kernelReady) {
-        const loadBtn = document.getElementById("load-kernel-btn");
-        if (loadBtn) {
-          loadBtn.textContent = "Enable Live Customizer (WASM)";
-          loadBtn.disabled = false;
-        }
-      }
-      setKernelStatus("err", `Error: ${msg.message}`, false);
+      setKernelStatus("err", shortStatus, false);
+      showErrorBanner({ title, phase, message: msg.message, stack: msg.stack });
       rejectPending(msg.reqId, err);
     }
   };
 
   worker.onerror = (err) => {
-    console.error("CAD worker error:", err);
     const detail =
       err?.message ||
       (err?.filename ? `${err.filename}:${err.lineno || 0}` : "failed to load or parse cad-worker.js");
-    resetDeadWorker(`Worker crashed: ${detail}`, new Error(`Worker crashed: ${detail}`));
+    recordLog("ui", "error", "worker:onerror", `CAD worker crashed: ${detail}`, {
+      filename: err?.filename || null,
+      lineno: err?.lineno || null,
+      colno: err?.colno || null,
+    });
+    const crashErr = new Error(`Worker crashed: ${detail}`);
+    resetDeadWorker("Worker crashed — see sidebar", crashErr, { markInitFailed: true });
+    showErrorBanner({
+      title: "CAD Worker Crashed",
+      phase: "worker:onerror",
+      message: `Worker crashed: ${detail}`,
+    });
   };
 
   worker.onmessageerror = (err) => {
-    console.error("CAD worker message error:", err);
+    recordLog("ui", "error", "worker:onmessageerror", "Worker message serialization failed", String(err));
     kernelInitializing = false;
     buildInFlight = false;
-    setKernelStatus("err", "Worker message serialization failed", false);
+    setKernelStatus("err", "Worker message error — see sidebar", false);
+    showErrorBanner({
+      title: "Worker Serialization Error",
+      phase: "worker:onmessageerror",
+      message: "Failed to deserialize message from CAD Web Worker.",
+    });
   };
 
   return worker;
@@ -536,10 +704,37 @@ function rejectPending(reqId, err) {
   entry.reject(err);
 }
 
-async function activateKernel() {
+async function activateKernel({ manual = false } = {}) {
+  if (!projectManifest) return;
   if (kernelReady || kernelInitializing) return;
+  if (kernelInitFailed && !manual) {
+    recordLog(
+      "ui",
+      "warn",
+      "init",
+      "Skipping automatic kernel reload after previous init failure; click Retry Kernel to re-attempt"
+    );
+    return;
+  }
+
+  kernelInitFailed = false;
   kernelInitializing = true;
+  cadDebug.initAttempts++;
+  hideErrorBanner();
+
+  const loadBtn = document.getElementById("load-kernel-btn");
+  if (loadBtn) {
+    loadBtn.textContent = "Loading CAD Kernel…";
+    loadBtn.disabled = true;
+  }
+
   const modelUrl = new URL(`./${projectManifest.model_url}`, window.location.href).href;
+  recordLog("ui", "info", "init", `Activating CAD kernel (attempt #${cadDebug.initAttempts})`, {
+    slug: projectManifest.slug,
+    manual,
+    pyodideVersion,
+  });
+
   await callWorker({
     type: "init",
     slug: projectManifest.slug,
@@ -549,13 +744,33 @@ async function activateKernel() {
   });
 }
 
+function retryKernelAndPendingBuild() {
+  if (!projectManifest) return;
+  if (hasUnsavedCustomParams) {
+    pendingBuild = true;
+  }
+  if (kernelReady) {
+    hideErrorBanner();
+    dispatchWorkerBuild();
+    return;
+  }
+  activateKernel({ manual: true }).catch((err) => {
+    recordLog("ui", "warn", "init", `Manual kernel activation rejected: ${err?.message || err}`);
+  });
+}
+
 function scheduleWorkerBuild() {
   hasUnsavedCustomParams = true;
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
     if (!kernelReady) {
       pendingBuild = true;
-      activateKernel().catch(() => {});
+      if (kernelInitFailed) {
+        return;
+      }
+      activateKernel().catch((err) => {
+        recordLog("ui", "warn", "init", `Auto kernel activation rejected: ${err?.message || err}`);
+      });
       return;
     }
     if (buildInFlight) {
@@ -567,6 +782,7 @@ function scheduleWorkerBuild() {
 }
 
 function dispatchWorkerBuild() {
+  if (!projectManifest) return;
   if (!kernelReady || buildInFlight) {
     pendingBuild = true;
     return;
@@ -581,7 +797,9 @@ function dispatchWorkerBuild() {
     extraDeps: projectManifest.extra_deps || [],
     params: currentParams,
     tolerance: 0.2,
-  }).catch(() => {});
+  }).catch((err) => {
+    recordLog("ui", "warn", "build", `Build request rejected: ${err?.message || err}`);
+  });
 }
 
 function renderControls(schema) {
@@ -745,12 +963,19 @@ function renderExportButtons(parts) {
     btn.className = "btn";
     btn.textContent = `Download ${p.name}.stl`;
     btn.addEventListener("click", async () => {
-      if (kernelReady && lastBuildFromWasm) {
-        const res = await callWorker({ type: "export_stl", partName: p.name });
-        triggerDownload(new Blob([res.bytes], { type: res.mime }), res.filename);
-      } else {
-        const blob = buildBinaryStlFromMesh(p.positions, p.indices);
-        triggerDownload(blob, `${p.name}.stl`);
+      btn.disabled = true;
+      try {
+        if (kernelReady && lastBuildFromWasm) {
+          const res = await callWorker({ type: "export_stl", partName: p.name });
+          triggerDownload(new Blob([res.bytes], { type: res.mime }), res.filename);
+        } else {
+          const blob = buildBinaryStlFromMesh(p.positions, p.indices);
+          triggerDownload(blob, `${p.name}.stl`);
+        }
+      } catch (err) {
+        recordLog("ui", "error", "export_stl", `STL export failed for ${p.name}: ${err?.message || err}`);
+      } finally {
+        btn.disabled = false;
       }
     });
     container.appendChild(btn);
@@ -773,6 +998,8 @@ function renderExportButtons(parts) {
         params: currentParams,
       });
       triggerDownload(new Blob([res.bytes], { type: res.mime }), res.filename);
+    } catch (err) {
+      recordLog("ui", "error", "export_step", `STEP export failed: ${err?.message || err}`);
     } finally {
       stepBtn.disabled = false;
     }
@@ -841,7 +1068,23 @@ function wireToolbarOnce() {
   });
 
   document.getElementById("load-kernel-btn").addEventListener("click", () => {
-    activateKernel().catch(() => {});
+    retryKernelAndPendingBuild();
+  });
+
+  document.getElementById("error-retry-btn").addEventListener("click", () => {
+    retryKernelAndPendingBuild();
+  });
+
+  document.getElementById("error-dismiss-btn").addEventListener("click", () => {
+    hideErrorBanner();
+  });
+
+  document.getElementById("error-copy-btn").addEventListener("click", async () => {
+    const dumpText = cadDebug.dump();
+    await navigator.clipboard?.writeText(dumpText);
+    const btn = document.getElementById("error-copy-btn");
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = "Copy Diagnostics"; }, 1200);
   });
 
   document.getElementById("reset-params-btn").addEventListener("click", () => {
@@ -905,6 +1148,7 @@ async function initWorkspace(slug) {
   pendingBuild = false;
   hasUnsavedCustomParams = false;
   lastBuildFromWasm = false;
+  hideErrorBanner();
 
   if (viewer) {
     viewer.dispose();
@@ -931,6 +1175,11 @@ async function initWorkspace(slug) {
     setKernelStatus("busy", "Loading Live CAD Kernel…", false);
     document.getElementById("load-kernel-btn").textContent = "Loading CAD Kernel…";
     document.getElementById("load-kernel-btn").disabled = true;
+    document.getElementById("wasm-hint").classList.remove("hidden");
+  } else if (kernelInitFailed) {
+    setKernelStatus("err", "Kernel Error — click Retry", false);
+    document.getElementById("load-kernel-btn").textContent = "Retry Live Customizer (WASM)";
+    document.getElementById("load-kernel-btn").disabled = false;
     document.getElementById("wasm-hint").classList.remove("hidden");
   } else {
     setKernelStatus("idle", "Static Preview", false);

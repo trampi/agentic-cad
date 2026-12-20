@@ -174,6 +174,13 @@ html, body {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--muted);
+  max-width: 340px;
+}
+
+#kernel-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .status-pill .dot {
@@ -188,6 +195,66 @@ html, body {
 .status-busy .dot { background: var(--warn); animation: pulse 1s infinite; }
 .status-busy { color: var(--text); }
 .status-err .dot { background: var(--err); }
+.status-err {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+/* Error & Diagnostics Banner */
+.error-banner {
+  background: rgba(127, 29, 29, 0.24);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.error-banner-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #fca5a5;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.error-banner-summary {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.error-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.error-details summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.error-details summary:hover {
+  color: var(--text);
+}
+
+.error-trace-pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 6px;
+  background: #090e1a;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #fecaca;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }

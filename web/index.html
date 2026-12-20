@@ -86,6 +86,22 @@
       <!-- Customizer & Metrics Sidebar -->
       <aside class="sidebar">
         <div class="sidebar-scroll">
+          <section id="error-banner" class="panel error-banner hidden" role="alert">
+            <div class="error-banner-header">
+              <strong id="error-banner-title">CAD Kernel Error</strong>
+              <button id="error-dismiss-btn" class="btn btn-xs btn-ghost" type="button" aria-label="Dismiss error">&times;</button>
+            </div>
+            <p id="error-banner-summary" class="error-banner-summary"></p>
+            <div class="error-banner-actions">
+              <button id="error-retry-btn" class="btn btn-xs btn-primary" type="button">Retry Kernel</button>
+              <button id="error-copy-btn" class="btn btn-xs" type="button">Copy Diagnostics</button>
+            </div>
+            <details class="error-details">
+              <summary>Show traceback &amp; diagnostic log</summary>
+              <pre id="error-banner-trace" class="error-trace-pre"></pre>
+            </details>
+          </section>
+
           <section id="photos-panel" class="panel hidden">
             <div class="panel-header">
               <h2>Printed Photos <span id="photos-count" class="muted"></span></h2>
@@ -146,6 +162,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
