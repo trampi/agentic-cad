@@ -46,7 +46,7 @@ All primary parameters are stored in `Config` inside `model.py`.
 | Floor Thickness | `floor_thickness` | `1.6 mm` | `1.0–6.0 mm` | `--floor-thickness` | Bottom floor thickness (independent of wall thickness) |
 | Lid Thickness | `lid_thickness` | `2.6 mm` | `2.0–6.0 mm` | `--lid-thickness` | Nominal lid groove height (actual lid height is `lid_thickness - tol`) |
 | Inner Floor Fillet | `inner_fillet` | `1.2 mm` | `0–5 mm` | `--inner-fillet` | Fillet radius along interior bottom perimeter |
-| Sliding Tolerance | `tolerance` | `0.25 mm` | `0.05–0.6 mm` | `--tolerance` | Clearance between sliding lid and box groove (`tol`) |
+| Sliding Tolerance | `tolerance` | `0.20 mm` | `0.05–0.6 mm` | `--tolerance` | Clearance between sliding lid and box groove (`tol`) |
 | Grip Style | `grip_style` | `"recessed"` | `"recessed"`, `"raised"` | `--grip-style` | Stackable recessed capsule grooves or classic raised ridges |
 | Lid Label | `label` | `""` | text string | `--label` | Optional recessed text on lid top surface |
 | Multi-Material Text | `multi_material` | `False` | `bool` | `--multi-material` | Export text as a separate `lid_text` inlay part |
@@ -61,7 +61,8 @@ All primary parameters are stored in `Config` inside `model.py`.
 - `dovetail_bevel_h`: `(lid_dovetail_height - 0.4) / 2.0` (`0.80 mm` default)
 - `dovetail_offset`: `min(t * 0.45, dovetail_bevel_h)` (`0.80 mm` default → exact **`45.0°`** bevel)
 - `latch_bump_radius`: `min(0.75, max(0.45, t * 0.30))` (`0.60 mm` / `Ø1.20 mm` at `t = 2.0`)
-- `latch_recess_radius`: `latch_bump_radius + 0.12` (`0.72 mm` / `Ø1.44 mm` at `t = 2.0`)
+- `latch_recess_radius`: `latch_bump_radius + 0.08` (`0.68 mm` / `Ø1.36 mm` at `t = 2.0`)
+- `latch_engagement`: `0.25 mm` protrusion into the actual lid dovetail edge (`latch_x_left = (t + tol/2 - dovetail_offset) + 0.25 - latch_bump_radius`)
 - `eff_top_chamfer`: `min(raw, wall_thickness * 0.4)` (`0.80 mm` default)
 - `eff_bottom_chamfer`: `min(raw, 0.8)` (`0.80 mm` default)
 

@@ -77,7 +77,7 @@ class Config:
         metadata={"label": "Inner Floor Fillet", "min": 0.0, "max": 5.0, "step": 0.2, "unit": "mm", "group": "Geometry", "cli": "--inner-fillet"},
     )
     tolerance: float = field(
-        default=0.25,
+        default=0.20,
         metadata={"label": "Sliding Tolerance", "min": 0.05, "max": 0.6, "step": 0.05, "unit": "mm", "group": "Fit", "cli": "--tolerance"},
     )
     grip_style: str = field(
@@ -163,7 +163,18 @@ class Config:
 
     @property
     def latch_recess_radius(self) -> float:
-        return self.latch_bump_radius + 0.12
+        return self.latch_bump_radius + 0.08
+
+    @property
+    def latch_engagement(self) -> float:
+        """How far the positive latch bump protrudes into the lid tongue edge (mm)."""
+        return 0.25
+
+    @property
+    def latch_x_left(self) -> float:
+        """Left latch center X derived from the actual lid dovetail edge for consistent snap."""
+        lid_edge_x = self.wall_thickness + self.tolerance / 2.0 - self.dovetail_offset
+        return lid_edge_x + self.latch_engagement - self.latch_bump_radius
 
     @property
     def eff_top_chamfer(self) -> float:
@@ -433,8 +444,8 @@ def build_sliding_box_parts(cfg: Config) -> Tuple[Part, Part, Optional[Part]]:
     positive_latches = _build_latch_cylinders(
         cfg,
         radius=cfg.latch_bump_radius,
-        x_left=t / 2.0 - tol / 2.0 - 0.1,
-        x_right=w - t / 2.0 + tol / 2.0 + 0.1,
+        x_left=cfg.latch_x_left,
+        x_right=w - cfg.latch_x_left,
     )
     box_dovetail = box_dovetail - positive_latches
 
@@ -470,8 +481,8 @@ def build_sliding_box_parts(cfg: Config) -> Tuple[Part, Part, Optional[Part]]:
     negative_latches = _build_latch_cylinders(
         cfg,
         radius=cfg.latch_recess_radius,
-        x_left=t / 2.0,
-        x_right=w - t / 2.0,
+        x_left=cfg.latch_x_left,
+        x_right=w - cfg.latch_x_left,
     )
     lid = lid - negative_latches
 

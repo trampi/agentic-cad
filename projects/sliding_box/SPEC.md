@@ -42,7 +42,7 @@ All primary parameters are stored in `Config` inside `model.py`.
 | Corner Radius | `radius` | `5.0 mm` | `0–20 mm` | `--radius` | Outer vertical corner fillet radius |
 | Wall Thickness | `wall_thickness` | `3.0 mm` | `3–10 mm` | `--wall-thickness` | Structural wall thickness (`t`) |
 | Inner Floor Fillet | `inner_fillet` | `1.5 mm` | `0–5 mm` | `--inner-fillet` | Fillet radius along the interior bottom perimeter for easy scooping |
-| Sliding Tolerance | `tolerance` | `0.25 mm` | `0.05–0.6 mm` | `--tolerance` | Clearance between sliding lid and box groove (`tol`) |
+| Sliding Tolerance | `tolerance` | `0.20 mm` | `0.05–0.6 mm` | `--tolerance` | Clearance between sliding lid and box groove (`tol`) |
 | Grip Style | `grip_style` | `"recessed"` | `"recessed"`, `"raised"` | `--grip-style` | Stackable recessed capsule grooves (`recessed`) or classic protruding ridges (`raised`) |
 | Lid Additional Height | `lid_additional_height` | `1.5 mm` | fixed default | — | Extra thickness added above `wall_thickness` for the lid |
 | Lid Label | `label` | `""` | text string | `--label` | Optional recessed text on the lid top surface (requires `ext_depth >= 25 + t`) |
@@ -62,7 +62,8 @@ All primary parameters are stored in `Config` inside `model.py`.
 - `dovetail_offset`: `min(t / 2.0, dovetail_bevel_h)` (`1.30 mm` default → exact **`45.0°`** bevel!)
 - `latch_y`: `ext_depth - (max(eff_radius, t) + 2.5)` (`27.5 mm` default)
 - `latch_bump_radius`: `0.75 mm` (`Ø1.50 mm`)
-- `latch_recess_radius`: `0.90 mm` (`Ø1.80 mm`)
+- `latch_recess_radius`: `0.83 mm` (`Ø1.66 mm`)
+- `latch_engagement`: `0.25 mm` protrusion into the actual lid dovetail edge (`latch_x_left = (t + tol/2 - dovetail_offset) + 0.25 - latch_bump_radius`)
 - `eff_top_chamfer`: `max(0.0, min(min(eff_radius - 0.02, 1.2) if eff_radius > 0 else 1.2, t * 0.4))` (`1.2 mm` default)
 - `eff_bottom_chamfer`: `max(0.0, min(eff_radius - 0.02, 1.0) if eff_radius > 0 else 1.0)` (`1.0 mm` default)
 - `eff_inner_fillet`: clamped to keep bottom wall and interior cavity valid
