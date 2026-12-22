@@ -1,5 +1,6 @@
 # Generated CAD build and preview directories
 _site/
+.cache/
 
 # Python cache
 **/__pycache__/

@@ -10,6 +10,7 @@ static site (`_site/` by default) suitable for GitHub Pages or local serving.
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import argparse
 import functools
 import hashlib
@@ -18,6 +19,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import shutil
 import socketserver
@@ -567,14 +569,72 @@ def discover_and_bundle_photos(project_dir: Path, proj_out: Path) -> List[Dict[s
     return bundled
 
 
-def build_project_bundle(project_dir: Path, out_dir: Path) -> Dict[str, Any]:
+def _build_card_from_manifest(slug: str, docs: Dict[str, str], thumb_rel: str, photos: List[Dict[str, str]], geom_meta: Dict[str, Any]) -> Dict[str, Any]:
+    part_metas = geom_meta["parts"]
+    metrics = geom_meta["metrics"]
+    printable_count = sum(1 for p in part_metas if p["printable"])
+    total_vol_cm3 = round(sum(m.get("volume_mm3", 0.0) for m in metrics) / 1000.0, 1)
+    primary_bbox = metrics[0]["bbox"] if metrics else {}
+    return {
+        "slug": slug,
+        "title": docs["title"],
+        "summary": docs["summary"],
+        "thumb": thumb_rel,
+        "photos": photos,
+        "printable_parts": printable_count,
+        "param_count": len(geom_meta["schema"]),
+        "volume_cm3": total_vol_cm3,
+        "bbox": primary_bbox,
+    }
+
+
+def _write_project_metadata(project_dir: Path, proj_out: Path, geom_meta: Dict[str, Any]) -> Dict[str, Any]:
+    """Refresh SPEC.md, photos, and manifest.json using already-built geometry metadata."""
+    slug = project_dir.name
+    docs = extract_project_docs(project_dir)
+
+    spec_src = project_dir / "SPEC.md"
+    spec_dst = proj_out / "SPEC.md"
+    has_spec = spec_src.is_file()
+    if has_spec:
+        shutil.copy2(spec_src, spec_dst)
+    elif spec_dst.exists():
+        spec_dst.unlink()
+
+    out_photos = proj_out / "photos"
+    if out_photos.exists():
+        shutil.rmtree(out_photos)
+    photos = discover_and_bundle_photos(project_dir, proj_out)
+
+    thumb_rel = f"projects/{slug}/thumb.png"
+    project_manifest = {
+        "slug": slug,
+        "title": docs["title"],
+        "summary": docs["summary"],
+        "has_spec": has_spec,
+        "thumb": thumb_rel,
+        "photos": photos,
+        "model_url": f"projects/{slug}/model.py?v={geom_meta['model_hash']}",
+        "mesh_url": f"projects/{slug}/default_mesh.bin?v={geom_meta['mesh_hash']}",
+        "schema": geom_meta["schema"],
+        "default_config": geom_meta["default_config"],
+        "parts": geom_meta["parts"],
+        "metrics": geom_meta["metrics"],
+        "extra_deps": geom_meta["extra_deps"],
+    }
+    (proj_out / "manifest.json").write_text(
+        json.dumps(project_manifest, indent=2), encoding="utf-8"
+    )
+    return _build_card_from_manifest(slug, docs, thumb_rel, photos, geom_meta)
+
+
+def build_project_bundle(project_dir: Path, out_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Generate static viewer assets and default mesh data for one project."""
     slug = project_dir.name
     model_path = project_dir / "model.py"
     proj_out = out_dir / "projects" / slug
     proj_out.mkdir(parents=True, exist_ok=True)
 
-    docs = extract_project_docs(project_dir)
     module = load_project_module(model_path)
     cfg = module.Config()
     schema = extract_param_schema(module.Config)
@@ -588,56 +648,24 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Dict[str, Any]:
             if item.get("printable", True):
                 metrics.append(module.analyze_part_geometry(item["name"], item["shape"]))
 
-    # Write static files into project output folder
+    # Write static geometry files into project output folder
     shutil.copy2(model_path, proj_out / "model.py")
-    spec_path = project_dir / "SPEC.md"
-    has_spec = spec_path.is_file()
-    if has_spec:
-        shutil.copy2(spec_path, proj_out / "SPEC.md")
-
     (proj_out / "default_mesh.bin").write_bytes(mesh_bytes)
     mesh_hash = hashlib.sha256(mesh_bytes).hexdigest()[:10]
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()[:10]
-
-    thumb_rel = f"projects/{slug}/thumb.png"
     (proj_out / "thumb.png").write_bytes(render_isometric_png(svg_inputs))
 
-    photos = discover_and_bundle_photos(project_dir, proj_out)
-
-    project_manifest = {
-        "slug": slug,
-        "title": docs["title"],
-        "summary": docs["summary"],
-        "has_spec": has_spec,
-        "thumb": thumb_rel,
-        "photos": photos,
-        "model_url": f"projects/{slug}/model.py?v={model_hash}",
-        "mesh_url": f"projects/{slug}/default_mesh.bin?v={mesh_hash}",
+    geom_meta = {
         "schema": schema,
         "default_config": asdict(cfg),
         "parts": part_metas,
         "metrics": metrics,
         "extra_deps": list(getattr(module, "WEB_EXTRA_DEPS", [])),
+        "model_hash": model_hash,
+        "mesh_hash": mesh_hash,
     }
-    (proj_out / "manifest.json").write_text(
-        json.dumps(project_manifest, indent=2), encoding="utf-8"
-    )
-
-    printable_count = sum(1 for p in part_metas if p["printable"])
-    total_vol_cm3 = round(sum(m.get("volume_mm3", 0.0) for m in metrics) / 1000.0, 1)
-    primary_bbox = metrics[0]["bbox"] if metrics else {}
-
-    return {
-        "slug": slug,
-        "title": docs["title"],
-        "summary": docs["summary"],
-        "thumb": thumb_rel,
-        "photos": photos,
-        "printable_parts": printable_count,
-        "param_count": len(schema),
-        "volume_cm3": total_vol_cm3,
-        "bbox": primary_bbox,
-    }
+    card = _write_project_metadata(project_dir, proj_out, geom_meta)
+    return card, geom_meta
 
 
 def _short_sha256(path: Path) -> str:
@@ -796,8 +824,94 @@ def stamp_frontend_asset_hashes(out_dir: Path) -> None:
         index_path.write_text(index_text, encoding="utf-8")
 
 
-def build_site(out_dir: Path) -> Path:
-    """Build the complete static site into `out_dir`."""
+DEFAULT_CACHE_DIR = ROOT_DIR / ".cache" / "site_build"
+CACHE_FORMAT_VERSION = 2
+
+
+def compute_project_hashes(project_dir: Path, runtime_deps: Dict[str, str]) -> Tuple[str, str]:
+    """Compute separate (geom_hash, meta_hash) SHA-256 digests for one project.
+
+    - geom_hash covers model.py, runtime_deps, and CACHE_FORMAT_VERSION (triggers build123d).
+    - meta_hash covers README.md, SPEC.md, and photos/* (metadata/photos refresh only).
+    """
+    gh = hashlib.sha256()
+    gh.update(f"cache_format={CACHE_FORMAT_VERSION}\n".encode("utf-8"))
+    gh.update(f"slug={project_dir.name}\n".encode("utf-8"))
+    gh.update(json.dumps(runtime_deps, sort_keys=True).encode("utf-8"))
+    gh.update((project_dir / "model.py").read_bytes())
+
+    mh = hashlib.sha256()
+    for rel_name in ("README.md", "SPEC.md"):
+        fp = project_dir / rel_name
+        mh.update(f"\n--file:{rel_name}--\n".encode("utf-8"))
+        mh.update(fp.read_bytes() if fp.is_file() else b"<missing>")
+
+    photos_dir = project_dir / "photos"
+    mh.update(b"\n--photos--\n")
+    if photos_dir.is_dir():
+        for pf in sorted(p for p in photos_dir.iterdir() if p.is_file()):
+            mh.update(f"{pf.name}\0".encode("utf-8"))
+            mh.update(pf.read_bytes())
+
+    return gh.hexdigest(), mh.hexdigest()
+
+
+def _read_cached_hashes(entry_dir: Path) -> Optional[Dict[str, str]]:
+    hash_file = entry_dir / "input_hash"
+    if not hash_file.is_file():
+        return None
+    try:
+        data = json.loads(hash_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "geom_hash" in data and "meta_hash" in data:
+            return data
+    except Exception:
+        return None
+    return None
+
+
+def _save_cached_project(
+    cache_dir: Path,
+    slug: str,
+    geom_hash: str,
+    meta_hash: str,
+    out_dir: Path,
+    card: Dict[str, Any],
+    geom_meta: Dict[str, Any],
+) -> None:
+    """Replace any existing cache entry for `slug` with a single fresh entry."""
+    entry_dir = cache_dir / slug
+    if entry_dir.exists():
+        shutil.rmtree(entry_dir)
+    entry_dir.mkdir(parents=True, exist_ok=True)
+
+    shutil.copytree(out_dir / "projects" / slug, entry_dir / "bundle")
+    (entry_dir / "geom_meta.json").write_text(json.dumps(geom_meta, indent=2), encoding="utf-8")
+    (entry_dir / "card.json").write_text(json.dumps(card, indent=2), encoding="utf-8")
+    # Write input_hash last so a partial write can never appear valid
+    (entry_dir / "input_hash").write_text(
+        json.dumps({"geom_hash": geom_hash, "meta_hash": meta_hash}),
+        encoding="utf-8",
+    )
+
+
+def _copy_bundle(src_dir: Path, dst_dir: Path) -> None:
+    dst_dir.parent.mkdir(parents=True, exist_ok=True)
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir)
+
+
+def _build_project_worker(args: Tuple[str, str]) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
+    """Top-level worker function for ProcessPoolExecutor cold/miss rebuilds."""
+    project_dir_str, out_dir_str = args
+    project_dir = Path(project_dir_str)
+    out_dir = Path(out_dir_str)
+    card, geom_meta = build_project_bundle(project_dir, out_dir)
+    return project_dir.name, card, geom_meta
+
+
+def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use_cache: bool = True) -> Path:
+    """Build the complete static site into `out_dir` with split geom/meta caching & parallel rebuilds."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -817,8 +931,15 @@ def build_site(out_dir: Path) -> Path:
     stamp_worker_runtime_deps(out_dir / "cad-worker.js", runtime_deps)
     stamp_frontend_asset_hashes(out_dir)
 
-    # Build project bundles
-    project_cards: List[Dict[str, Any]] = []
+    if use_cache and cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+    cards_by_slug: Dict[str, Dict[str, Any]] = {}
+    ordered_slugs: List[str] = []
+    geom_misses: List[Tuple[Path, Optional[str], Optional[str]]] = []
+    hits = 0
+    meta_refreshes = 0
+
     for project_dir in sorted(PROJECTS_DIR.iterdir()):
         if not project_dir.is_dir():
             continue
@@ -828,14 +949,90 @@ def build_site(out_dir: Path) -> Path:
         if re.search(r"^WEB_HIDDEN\s*=\s*True\b", model_path.read_text(encoding="utf-8"), re.MULTILINE):
             print(f"• Skipping hidden project '{project_dir.name}' (WEB_HIDDEN = True)")
             continue
-        print(f"• Building static bundle for project '{project_dir.name}'...")
-        card = build_project_bundle(project_dir, out_dir)
-        project_cards.append(card)
+
+        slug = project_dir.name
+        ordered_slugs.append(slug)
+
+        if not (use_cache and cache_dir is not None):
+            geom_misses.append((project_dir, None, None))
+            continue
+
+        geom_hash, meta_hash = compute_project_hashes(project_dir, runtime_deps)
+        entry_dir = cache_dir / slug
+        cached_hashes = _read_cached_hashes(entry_dir)
+        bundle_dir = entry_dir / "bundle"
+        card_file = entry_dir / "card.json"
+        geom_meta_file = entry_dir / "geom_meta.json"
+
+        if (
+            cached_hashes is not None
+            and bundle_dir.is_dir()
+            and card_file.is_file()
+            and geom_meta_file.is_file()
+            and cached_hashes["geom_hash"] == geom_hash
+        ):
+            proj_out = out_dir / "projects" / slug
+            _copy_bundle(bundle_dir, proj_out)
+
+            if cached_hashes["meta_hash"] == meta_hash:
+                hits += 1
+                cards_by_slug[slug] = json.loads(card_file.read_text(encoding="utf-8"))
+                print(f"• Reused cached bundle for '{slug}' (geom={geom_hash[:10]}, meta={meta_hash[:10]})")
+            else:
+                meta_refreshes += 1
+                geom_meta = json.loads(geom_meta_file.read_text(encoding="utf-8"))
+                card = _write_project_metadata(project_dir, proj_out, geom_meta)
+                _save_cached_project(cache_dir, slug, geom_hash, meta_hash, out_dir, card, geom_meta)
+                cards_by_slug[slug] = card
+                print(f"• Refreshed metadata/photos for '{slug}' (reused cached geometry)")
+            continue
+
+        if entry_dir.exists():
+            shutil.rmtree(entry_dir)
+            print(f"• Cache invalidated for '{slug}' (geometry hash changed -> rebuilding)")
+        geom_misses.append((project_dir, geom_hash, meta_hash))
+
+    # Build geometry misses (in parallel when >= 2 projects miss)
+    rebuilds = len(geom_misses)
+    if rebuilds == 1:
+        project_dir, geom_hash, meta_hash = geom_misses[0]
+        slug = project_dir.name
+        print(f"• Building static bundle for project '{slug}'...")
+        card, geom_meta = build_project_bundle(project_dir, out_dir)
+        cards_by_slug[slug] = card
+        if use_cache and cache_dir is not None and geom_hash and meta_hash:
+            _save_cached_project(cache_dir, slug, geom_hash, meta_hash, out_dir, card, geom_meta)
         print(
             f"  ✓ {card['slug']}: {card['param_count']} controls, "
             f"{card['printable_parts']} printable part(s), {card['volume_cm3']} cm³, "
             f"{len(card['photos'])} photo(s)"
         )
+    elif rebuilds > 1:
+        max_workers = max(1, min(rebuilds, os.cpu_count() or 2))
+        print(f"• Building {rebuilds} project(s) in parallel (workers={max_workers})...")
+        hash_map = {p.name: (gh, mh) for p, gh, mh in geom_misses}
+        tasks = [(str(p), str(out_dir)) for p, _, _ in geom_misses]
+        with ProcessPoolExecutor(max_workers=max_workers) as pool:
+            for slug, card, geom_meta in pool.map(_build_project_worker, tasks):
+                cards_by_slug[slug] = card
+                gh, mh = hash_map[slug]
+                if use_cache and cache_dir is not None and gh and mh:
+                    _save_cached_project(cache_dir, slug, gh, mh, out_dir, card, geom_meta)
+                print(
+                    f"  ✓ {card['slug']}: {card['param_count']} controls, "
+                    f"{card['printable_parts']} printable part(s), {card['volume_cm3']} cm³, "
+                    f"{len(card['photos'])} photo(s)"
+                )
+
+    project_cards = [cards_by_slug[s] for s in ordered_slugs]
+
+    # Prune cache entries for deleted or hidden projects
+    active_slugs = set(ordered_slugs)
+    if use_cache and cache_dir is not None and cache_dir.is_dir():
+        for entry in list(cache_dir.iterdir()):
+            if entry.is_dir() and entry.name not in active_slugs:
+                shutil.rmtree(entry)
+                print(f"• Pruned stale cache entry '{entry.name}'")
 
     site_manifest = {
         "repo_title": "Parametric CAD Showcase",
@@ -847,7 +1044,12 @@ def build_site(out_dir: Path) -> Path:
         json.dumps(site_manifest, indent=2), encoding="utf-8"
     )
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
-    print(f"\n✔ Static site built in '{out_dir}/' ({len(project_cards)} projects)")
+    cache_summary = (
+        f" (cache: {hits} hit, {meta_refreshes} meta-only, {rebuilds} rebuilt)"
+        if use_cache
+        else " (cache disabled)"
+    )
+    print(f"\n✔ Static site built in '{out_dir}/' ({len(project_cards)} projects){cache_summary}")
     return out_dir
 
 
@@ -868,6 +1070,8 @@ def main():
         description="Build static GitHub Pages gallery & parametric 3D viewer."
     )
     parser.add_argument("--out", default="_site", help="Output directory (default: _site)")
+    parser.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR), help="Per-project cache directory (default: .cache/site_build)")
+    parser.add_argument("--no-cache", action="store_true", help="Disable per-project build cache")
     parser.add_argument("--serve", action="store_true", help="Start local HTTP server after build")
     parser.add_argument("--port", type=int, default=8000, help="HTTP server port (default: 8000)")
     args = parser.parse_args()
@@ -876,7 +1080,11 @@ def main():
     if not out_dir.is_absolute():
         out_dir = ROOT_DIR / out_dir
 
-    build_site(out_dir)
+    cache_dir = Path(args.cache_dir)
+    if not cache_dir.is_absolute():
+        cache_dir = ROOT_DIR / cache_dir
+
+    build_site(out_dir, cache_dir=cache_dir, use_cache=not args.no_cache)
     if args.serve:
         serve_directory(out_dir, args.port)
 
