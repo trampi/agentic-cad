@@ -712,6 +712,17 @@ def export_part_stl_bytes(part_name):
         build123d.export_stl(target["shape"], f.name)
         return Path(f.name).read_bytes()
 
+def export_part_step_bytes(part_name):
+    import build123d
+    target = next((p for p in _LAST_PARTS if p["name"] == part_name), None)
+    if target is None:
+        raise KeyError(f"Part not found: {part_name}")
+    s = copy.copy(target["shape"])
+    s.label = target["name"]
+    with tempfile.NamedTemporaryFile(suffix=".step") as f:
+        build123d.export_step(s, f.name)
+        return Path(f.name).read_bytes()
+
 def export_assembly_step_bytes():
     import build123d
     solids = []
@@ -1115,8 +1126,9 @@ async function handleMessage(msg) {
 
     if (msg.type === "export_step") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
-      setPhase(`export-step:${msg.slug}`);
-      emitStatus("busy", "Exporting exact B-Rep STEP…");
+      const targetPart = msg.partName || null;
+      setPhase(targetPart ? `export-step:${msg.slug}:${targetPart}` : `export-step:${msg.slug}`);
+      emitStatus("busy", targetPart ? `Exporting ${targetPart}.step…` : "Exporting exact B-Rep STEP…");
       const buildFn = pyodide.globals.get("build_model_payload");
       let pyRes;
       try {
@@ -1126,17 +1138,18 @@ async function handleMessage(msg) {
       }
       pyRes.destroy();
 
-      const fn = pyodide.globals.get("export_assembly_step_bytes");
+      const fn = pyodide.globals.get(targetPart ? "export_part_step_bytes" : "export_assembly_step_bytes");
       let u8;
       try {
-        u8 = takeAlignedBytes(fn());
+        u8 = takeAlignedBytes(targetPart ? fn(targetPart) : fn());
       } finally {
         fn.destroy();
       }
       setPhase("ready");
       emitStatus("ready", "Live CAD Ready");
+      const filename = targetPart ? `${targetPart}.step` : `${msg.slug}.step`;
       self.postMessage(
-        { type: "exported", reqId: msg.reqId, filename: `${msg.slug}.step`, bytes: u8, mime: "application/step" },
+        { type: "exported", reqId: msg.reqId, filename, bytes: u8, mime: "application/step" },
         [u8.buffer]
       );
     }

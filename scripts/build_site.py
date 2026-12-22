@@ -822,7 +822,11 @@ def build_site(out_dir: Path) -> Path:
     for project_dir in sorted(PROJECTS_DIR.iterdir()):
         if not project_dir.is_dir():
             continue
-        if not (project_dir / "model.py").is_file():
+        model_path = project_dir / "model.py"
+        if not model_path.is_file():
+            continue
+        if re.search(r"^WEB_HIDDEN\s*=\s*True\b", model_path.read_text(encoding="utf-8"), re.MULTILINE):
+            print(f"• Skipping hidden project '{project_dir.name}' (WEB_HIDDEN = True)")
             continue
         print(f"• Building static bundle for project '{project_dir.name}'...")
         card = build_project_bundle(project_dir, out_dir)

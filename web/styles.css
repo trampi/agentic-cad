@@ -708,6 +708,74 @@ input[type="number"], select {
   gap: 6px;
 }
 
+.export-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.export-row-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.export-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.export-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  padding: 6px 12px;
+  min-width: 52px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.export-seg-btn + .export-seg-btn {
+  border-left: 1px solid var(--border);
+}
+
+.export-seg-btn:hover:not(:disabled) {
+  background: #243247;
+  color: #fff;
+}
+
+.export-seg-btn:active:not(:disabled) {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.export-seg-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.export-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.export-assembly-btn {
+  margin-top: 2px;
+}
+
 .cli-box {
   margin-top: 10px;
   border-top: 1px solid var(--border);

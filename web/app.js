@@ -539,13 +539,6 @@ function resetDeadWorker(statusMessage, rejectError = null, { markInitFailed = f
     }
     pendingRequests.clear();
   }
-  const loadBtn = document.getElementById("load-kernel-btn");
-  if (loadBtn) {
-    loadBtn.textContent = kernelInitFailed
-      ? "Retry Live Customizer (WASM)"
-      : "Enable Live Customizer (WASM)";
-    loadBtn.disabled = false;
-  }
   setKernelStatus("err", statusMessage, false);
 }
 
@@ -578,8 +571,6 @@ function ensureWorker() {
         versions: msg.versions || null,
         cacheStats: msg.cacheStats || null,
       });
-      document.getElementById("load-kernel-btn").textContent = "CAD Kernel Loaded";
-      document.getElementById("load-kernel-btn").disabled = true;
       document.getElementById("wasm-hint").classList.add("hidden");
       resolvePending(msg.reqId, msg);
       if (pendingBuild) {
@@ -723,12 +714,6 @@ async function activateKernel({ manual = false } = {}) {
   kernelInitializing = true;
   cadDebug.initAttempts++;
   hideErrorBanner();
-
-  const loadBtn = document.getElementById("load-kernel-btn");
-  if (loadBtn) {
-    loadBtn.textContent = "Loading CAD Kernel…";
-    loadBtn.disabled = true;
-  }
 
   const modelUrl = new URL(`./${projectManifest.model_url}`, window.location.href).href;
   recordLog("ui", "info", "init", `Activating CAD kernel (attempt #${cadDebug.initAttempts})`, {
@@ -954,18 +939,41 @@ function renderMetrics(metrics) {
   }
 }
 
+function formatPartLabel(name) {
+  return String(name || "")
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 function renderExportButtons(parts) {
   const container = document.getElementById("export-buttons");
   container.innerHTML = "";
 
   const printable = parts.filter((p) => p.printable);
   for (const p of printable) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn";
-    btn.textContent = `Download ${p.name}.stl`;
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
+    const row = document.createElement("div");
+    row.className = "export-row";
+
+    const label = document.createElement("span");
+    label.className = "export-row-label";
+    const niceName = formatPartLabel(p.name);
+    label.textContent = niceName;
+    label.title = niceName;
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "export-segmented";
+    btnGroup.setAttribute("role", "group");
+    btnGroup.setAttribute("aria-label", `Download ${niceName}`);
+
+    const stlBtn = document.createElement("button");
+    stlBtn.type = "button";
+    stlBtn.className = "export-seg-btn";
+    stlBtn.textContent = "STL";
+    stlBtn.title = `Download ${p.name}.stl`;
+    stlBtn.addEventListener("click", async () => {
+      stlBtn.disabled = true;
       try {
         if (kernelReady && lastBuildFromWasm) {
           const res = await callWorker({ type: "export_stl", partName: p.name });
@@ -977,15 +985,46 @@ function renderExportButtons(parts) {
       } catch (err) {
         recordLog("ui", "error", "export_stl", `STL export failed for ${p.name}: ${err?.message || err}`);
       } finally {
-        btn.disabled = false;
+        stlBtn.disabled = false;
       }
     });
-    container.appendChild(btn);
+
+    const partStepBtn = document.createElement("button");
+    partStepBtn.type = "button";
+    partStepBtn.className = "export-seg-btn";
+    partStepBtn.textContent = "STEP";
+    partStepBtn.title = `Download ${p.name}.step`;
+    partStepBtn.addEventListener("click", async () => {
+      partStepBtn.disabled = true;
+      try {
+        const modelUrl = new URL(`./${projectManifest.model_url}`, window.location.href).href;
+        const res = await callWorker({
+          type: "export_step",
+          slug: projectManifest.slug,
+          partName: p.name,
+          modelUrl,
+          pyodideVersion,
+          extraDeps: projectManifest.extra_deps || [],
+          params: currentParams,
+        });
+        triggerDownload(new Blob([res.bytes], { type: res.mime }), res.filename);
+      } catch (err) {
+        recordLog("ui", "error", "export_step", `STEP export failed for ${p.name}: ${err?.message || err}`);
+      } finally {
+        partStepBtn.disabled = false;
+      }
+    });
+
+    btnGroup.appendChild(stlBtn);
+    btnGroup.appendChild(partStepBtn);
+    row.appendChild(label);
+    row.appendChild(btnGroup);
+    container.appendChild(row);
   }
 
   const stepBtn = document.createElement("button");
   stepBtn.type = "button";
-  stepBtn.className = "btn btn-primary";
+  stepBtn.className = "btn btn-primary export-assembly-btn";
   stepBtn.textContent = "Download Assembly (.step for Fusion)";
   stepBtn.addEventListener("click", async () => {
     stepBtn.disabled = true;
@@ -1067,10 +1106,6 @@ function wireToolbarOnce() {
     const next = !viewer.exploded;
     viewer.setExploded(next);
     expBtn.classList.toggle("active", next);
-  });
-
-  document.getElementById("load-kernel-btn").addEventListener("click", () => {
-    retryKernelAndPendingBuild();
   });
 
   document.getElementById("error-retry-btn").addEventListener("click", () => {
@@ -1170,23 +1205,15 @@ async function initWorkspace(slug) {
 
   if (kernelReady) {
     setKernelStatus("ready", "Live CAD Ready (Cached in RAM)", false);
-    document.getElementById("load-kernel-btn").textContent = "CAD Kernel Loaded";
-    document.getElementById("load-kernel-btn").disabled = true;
     document.getElementById("wasm-hint").classList.add("hidden");
   } else if (kernelInitializing) {
     setKernelStatus("busy", "Loading Live CAD Kernel…", false);
-    document.getElementById("load-kernel-btn").textContent = "Loading CAD Kernel…";
-    document.getElementById("load-kernel-btn").disabled = true;
     document.getElementById("wasm-hint").classList.remove("hidden");
   } else if (kernelInitFailed) {
     setKernelStatus("err", "Kernel Error — click Retry", false);
-    document.getElementById("load-kernel-btn").textContent = "Retry Live Customizer (WASM)";
-    document.getElementById("load-kernel-btn").disabled = false;
     document.getElementById("wasm-hint").classList.remove("hidden");
   } else {
     setKernelStatus("idle", "Static Preview", false);
-    document.getElementById("load-kernel-btn").textContent = "Enable Live Customizer (WASM)";
-    document.getElementById("load-kernel-btn").disabled = false;
     document.getElementById("wasm-hint").classList.remove("hidden");
   }
 

@@ -1,0 +1,54 @@
+{
+  "config": {
+    "dimension_type": "external",
+    "width": 50.0,
+    "depth": 35.0,
+    "height": 25.0,
+    "radius": 5.0,
+    "wall_thickness": 3.0,
+    "inner_fillet": 1.5,
+    "tolerance": 0.25,
+    "grip_style": "recessed",
+    "lid_additional_height": 1.5,
+    "label": "",
+    "multi_material": false
+  },
+  "parts": [
+    {
+      "name": "box",
+      "bbox": {
+        "size_x": 50.0,
+        "size_y": 35.0,
+        "size_z": 25.0,
+        "min_z": 0.0,
+        "max_z": 25.0
+      },
+      "volume_mm3": 14250.6,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "lid",
+      "bbox": {
+        "size_x": 48.58,
+        "size_y": 33.18,
+        "size_z": 4.25,
+        "min_z": 0.0,
+        "max_z": 4.25
+      },
+      "volume_mm3": 6096.3,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
