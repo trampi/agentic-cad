@@ -443,15 +443,19 @@ def create_remote_bounding_boxes(cfg: Config) -> List[Tuple[str, Part, Tuple[flo
 
 def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
+    stand = create_remote_stand(cfg)
+    bb = stand.bounding_box()
+    dx = -(bb.min.X + bb.size.X / 2.0)
+    dy = -(bb.min.Y + bb.size.Y / 2.0)
     parts: List[Dict[str, Any]] = [
         {
             "name": "remote_stand",
-            "shape": create_remote_stand(cfg),
+            "shape": stand,
             "color": (0.22, 0.36, 0.46),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy, 0.0),
         }
     ]
     if cfg.show_remote_boxes:
@@ -463,8 +467,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
                     "color": rgb,
                     "opacity": 0.35,
                     "printable": False,
-                    "assembly_offset": (0.0, 0.0, 0.0),
-                    "exploded_offset": (0.0, 0.0, 20.0),
+                    "assembly_offset": (dx, dy, 0.0),
+                    "exploded_offset": (dx, dy, 20.0),
                 }
             )
     return parts

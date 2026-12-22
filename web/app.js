@@ -1019,6 +1019,12 @@ function renderExportButtons(parts) {
     btnGroup.appendChild(partStepBtn);
     row.appendChild(label);
     row.appendChild(btnGroup);
+    row.addEventListener("mouseenter", () => viewer?.setHighlightedPart(p.name));
+    row.addEventListener("mouseleave", () => viewer?.setHighlightedPart(null));
+    row.addEventListener("focusin", () => viewer?.setHighlightedPart(p.name));
+    row.addEventListener("focusout", (e) => {
+      if (!row.contains(e.relatedTarget)) viewer?.setHighlightedPart(null);
+    });
     container.appendChild(row);
   }
 
@@ -1082,6 +1088,14 @@ function wireToolbarOnce() {
     const next = !viewer.showEdges;
     viewer.setShowEdges(next);
     edgesBtn.classList.toggle("active", next);
+  });
+
+  const xrayBtn = document.getElementById("toggle-xray-btn");
+  xrayBtn.addEventListener("click", () => {
+    if (!viewer) return;
+    const next = !viewer.xray;
+    viewer.setXRay(next);
+    xrayBtn.classList.toggle("active", next);
   });
 
   const gridBtn = document.getElementById("toggle-grid-btn");
@@ -1199,6 +1213,7 @@ async function initWorkspace(slug) {
 
   // Reset per-view toggle button states to match fresh CadViewer defaults
   document.getElementById("toggle-edges-btn").classList.add("active");
+  document.getElementById("toggle-xray-btn").classList.remove("active");
   document.getElementById("toggle-grid-btn").classList.add("active");
   document.getElementById("toggle-ref-btn").classList.add("active");
   document.getElementById("toggle-exploded-btn").classList.remove("active");
@@ -1235,7 +1250,9 @@ async function initWorkspace(slug) {
   if (viewToken !== activeViewToken) return;
   currentParts = unpackBinaryMesh(meshBuf, projectManifest.parts || []);
 
-  viewer = new CadViewer(document.getElementById("viewport-canvas-wrap"));
+  viewer = new CadViewer(document.getElementById("viewport-canvas-wrap"), {
+    bedSize: loadBedSettings(),
+  });
   viewer.setParts(currentParts, { resetCamera: true });
 
   // Show contextual viewport toggles only when relevant
@@ -1255,9 +1272,148 @@ async function initWorkspace(slug) {
   updateCliPreview();
 }
 
+const BED_STORAGE_KEY = "cad_bed_settings_v1";
+const DEFAULT_BED_SIZE = { x: 220, y: 220 };
+const PRINTER_BED_PRESETS = [
+  { id: "prusa-mk4s", label: "Prusa MK4S", x: 250, y: 210 },
+  { id: "prusa-core-one", label: "Prusa CORE One", x: 250, y: 220 },
+  { id: "prusa-core-one-indx", label: "Prusa CORE One (INDX)", x: 248, y: 205 },
+  { id: "prusa-core-one-l-indx", label: "Prusa CORE One L+ (INDX)", x: 298, y: 275 },
+  { id: "prusa-mini", label: "Prusa MINI+", x: 180, y: 180 },
+  { id: "prusa-xl", label: "Prusa XL", x: 360, y: 360 },
+  { id: "bambu-256", label: "Bambu Lab X1C / P1S / P1P / A1", x: 256, y: 256 },
+  { id: "bambu-a1-mini", label: "Bambu Lab A1 mini", x: 180, y: 180 },
+  { id: "ender-3", label: "Creality Ender 3 (V3 / S1)", x: 220, y: 220 },
+  { id: "voron-300", label: "Voron 2.4 / Trident 300", x: 300, y: 300 },
+  { id: "voron-350", label: "Voron 2.4 / Trident 350", x: 350, y: 350 },
+];
+
+let settingsWired = false;
+
+function clampBedDim(v, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(50, Math.min(1000, Math.round(n)));
+}
+
+function loadBedSettings() {
+  try {
+    const raw = localStorage.getItem(BED_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_BED_SIZE };
+    const parsed = JSON.parse(raw);
+    return {
+      x: clampBedDim(parsed.x, DEFAULT_BED_SIZE.x),
+      y: clampBedDim(parsed.y, DEFAULT_BED_SIZE.y),
+    };
+  } catch {
+    return { ...DEFAULT_BED_SIZE };
+  }
+}
+
+function saveBedSettings(x, y) {
+  const bed = {
+    x: clampBedDim(x, DEFAULT_BED_SIZE.x),
+    y: clampBedDim(y, DEFAULT_BED_SIZE.y),
+  };
+  try {
+    localStorage.setItem(BED_STORAGE_KEY, JSON.stringify(bed));
+  } catch {
+    // Ignore storage quota / privacy errors
+  }
+  if (viewer) {
+    viewer.setBedSize(bed.x, bed.y);
+  }
+  return bed;
+}
+
+function findMatchingBedPreset(bed) {
+  return PRINTER_BED_PRESETS.find((p) => p.x === bed.x && p.y === bed.y) || null;
+}
+
+function syncSettingsModalFields(bed) {
+  const select = document.getElementById("bed-preset-select");
+  const xInput = document.getElementById("bed-x-input");
+  const yInput = document.getElementById("bed-y-input");
+  const summary = document.getElementById("bed-size-summary");
+  if (!select || !xInput || !yInput || !summary) return;
+
+  xInput.value = String(bed.x);
+  yInput.value = String(bed.y);
+  const match = findMatchingBedPreset(bed);
+  select.value = match ? match.id : "custom";
+  summary.textContent = match
+    ? `${match.label}: ${bed.x} × ${bed.y} mm bed outline shown in 3D view.`
+    : `Custom: ${bed.x} × ${bed.y} mm bed outline shown in 3D view.`;
+}
+
+function wireSettingsOnce() {
+  if (settingsWired) return;
+  settingsWired = true;
+
+  const modal = document.getElementById("settings-modal");
+  const select = document.getElementById("bed-preset-select");
+  const xInput = document.getElementById("bed-x-input");
+  const yInput = document.getElementById("bed-y-input");
+  const closeBtn = document.getElementById("settings-close-btn");
+  const doneBtn = document.getElementById("settings-done-btn");
+  const resetBtn = document.getElementById("settings-reset-btn");
+  if (!modal || !select || !xInput || !yInput) return;
+
+  for (const preset of PRINTER_BED_PRESETS) {
+    const opt = document.createElement("option");
+    opt.value = preset.id;
+    opt.textContent = `${preset.label} (${preset.x} × ${preset.y} mm)`;
+    select.appendChild(opt);
+  }
+  const customOpt = document.createElement("option");
+  customOpt.value = "custom";
+  customOpt.textContent = "Custom";
+  select.appendChild(customOpt);
+
+  const openModal = () => {
+    syncSettingsModalFields(loadBedSettings());
+    modal.classList.remove("hidden");
+  };
+  const closeModal = () => {
+    modal.classList.add("hidden");
+  };
+
+  document.querySelectorAll(".open-settings-btn").forEach((btn) => {
+    btn.addEventListener("click", openModal);
+  });
+  closeBtn?.addEventListener("click", closeModal);
+  doneBtn?.addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) closeModal();
+  });
+
+  select.addEventListener("change", () => {
+    const preset = PRINTER_BED_PRESETS.find((p) => p.id === select.value);
+    if (!preset) return;
+    const bed = saveBedSettings(preset.x, preset.y);
+    syncSettingsModalFields(bed);
+  });
+
+  const onCustomDimChange = () => {
+    const bed = saveBedSettings(xInput.value, yInput.value);
+    syncSettingsModalFields(bed);
+  };
+  xInput.addEventListener("change", onCustomDimChange);
+  yInput.addEventListener("change", onCustomDimChange);
+
+  resetBtn?.addEventListener("click", () => {
+    const bed = saveBedSettings(DEFAULT_BED_SIZE.x, DEFAULT_BED_SIZE.y);
+    syncSettingsModalFields(bed);
+  });
+}
+
 window.addEventListener("popstate", () => {
   routeToCurrentLocation().catch(renderFatalError);
 });
 
 // Entrypoint
+wireSettingsOnce();
 routeToCurrentLocation().catch(renderFatalError);

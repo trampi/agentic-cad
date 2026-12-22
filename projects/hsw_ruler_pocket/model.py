@@ -456,6 +456,9 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     plug_mated = copy.copy(plug).move(
         Location((0.0, cfg.dovetail_depth, cfg.plug_center_z), (90.0, 0.0, 0.0))
     )
+    p_bb = pocket.bounding_box()
+    dx = -(p_bb.min.X + p_bb.size.X / 2.0)
+    dy = -(p_bb.min.Y + p_bb.size.Y / 2.0)
     return [
         {
             "name": "ruler_pocket",
@@ -463,8 +466,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.20, 0.50, 0.72),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 12.0, 18.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy + 12.0, 18.0),
         },
         {
             "name": "hsw_plug",
@@ -473,8 +476,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.85, 0.45, 0.20),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, -28.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy, -28.0),
         },
         {
             "name": "hsw_single_insert",
@@ -482,8 +485,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.45, 0.60, 0.75),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (55.0, -40.0, 0.0),
-            "exploded_offset": (55.0, -40.0, 0.0),
+            "assembly_offset": (dx + 55.0, dy - 40.0, 0.0),
+            "exploded_offset": (dx + 55.0, dy - 40.0, 0.0),
         },
         {
             "name": "hsw_double_insert",
@@ -491,8 +494,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.35, 0.65, 0.45),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (55.0, 0.0, 0.0),
-            "exploded_offset": (55.0, 0.0, 0.0),
+            "assembly_offset": (dx + 55.0, dy, 0.0),
+            "exploded_offset": (dx + 55.0, dy, 0.0),
         },
     ]
 

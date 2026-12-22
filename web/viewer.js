@@ -2,12 +2,15 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 export class CadViewer {
-  constructor(container) {
+  constructor(container, { bedSize = { x: 220, y: 220 } } = {}) {
     this.container = container;
     this.showEdges = true;
+    this.xray = false;
     this.showGrid = true;
     this.showReference = true;
     this.exploded = false;
+    this.highlightedPart = null;
+    this.bedSize = { x: bedSize.x, y: bedSize.y };
     this.partRecords = [];
     this.hasFramedOnce = false;
     this._disposed = false;
@@ -60,32 +63,58 @@ export class CadViewer {
 
   _setupGrid() {
     this.gridGroup = new THREE.Group();
+    this.scene.add(this.gridGroup);
+    this._rebuildBedGrid();
+  }
 
-    const grid = new THREE.GridHelper(320, 32, 0x334155, 0x1e293b);
+  _rebuildBedGrid() {
+    while (this.gridGroup.children.length > 0) {
+      const child = this.gridGroup.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+        else child.material.dispose();
+      }
+    }
+
+    const bx = Math.max(50, Number(this.bedSize?.x) || 220);
+    const by = Math.max(50, Number(this.bedSize?.y) || 220);
+    const gridSpan = Math.ceil((Math.max(bx, by) + 100) / 20) * 20;
+    const divisions = Math.max(10, Math.round(gridSpan / 10));
+
+    const grid = new THREE.GridHelper(gridSpan, divisions, 0x334155, 0x1e293b);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.05;
     this.gridGroup.add(grid);
 
-    // Subtle 220 x 220 mm print-bed boundary reference centered around XY origin
-    const bedHalf = 110;
+    // Print-bed boundary reference centered around XY origin
+    const hx = bx / 2;
+    const hy = by / 2;
     const bedPts = [
-      new THREE.Vector3(-bedHalf, -bedHalf, 0),
-      new THREE.Vector3(bedHalf, -bedHalf, 0),
-      new THREE.Vector3(bedHalf, bedHalf, 0),
-      new THREE.Vector3(-bedHalf, bedHalf, 0),
+      new THREE.Vector3(-hx, -hy, 0),
+      new THREE.Vector3(hx, -hy, 0),
+      new THREE.Vector3(hx, hy, 0),
+      new THREE.Vector3(-hx, hy, 0),
     ];
     const bedGeo = new THREE.BufferGeometry().setFromPoints(bedPts);
     const bedMat = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.45,
     });
     this.gridGroup.add(new THREE.LineLoop(bedGeo, bedMat));
 
     const axes = new THREE.AxesHelper(35);
     this.gridGroup.add(axes);
 
-    this.scene.add(this.gridGroup);
+    this.gridGroup.visible = this.showGrid;
+  }
+
+  setBedSize(x, y) {
+    const nx = Math.max(50, Math.min(1000, Number(x) || 220));
+    const ny = Math.max(50, Math.min(1000, Number(y) || 220));
+    this.bedSize = { x: nx, y: ny };
+    this._rebuildBedGrid();
   }
 
   _onResize() {
@@ -182,7 +211,13 @@ export class CadViewer {
         edges,
         asmOff,
         expOff,
+        baseOpacity: p.opacity,
+        baseTransparent: isTransparent,
       });
+    }
+
+    if (this.highlightedPart || this.xray) {
+      this._applyAppearance();
     }
 
     if (resetCamera || !this.hasFramedOnce) {
@@ -196,6 +231,11 @@ export class CadViewer {
     for (const rec of this.partRecords) {
       if (rec.edges) rec.edges.visible = enabled;
     }
+  }
+
+  setXRay(enabled) {
+    this.xray = enabled;
+    this._applyAppearance();
   }
 
   setShowGrid(enabled) {
@@ -215,6 +255,67 @@ export class CadViewer {
     for (const rec of this.partRecords) {
       const off = enabled ? rec.expOff : rec.asmOff;
       rec.group.position.set(off[0], off[1], off[2]);
+    }
+  }
+
+  setHighlightedPart(partName) {
+    const next = partName || null;
+    if (this.highlightedPart === next) return;
+    this.highlightedPart = next;
+    this._applyAppearance();
+  }
+
+  _applyAppearance() {
+    const active = this.highlightedPart;
+    const xray = this.xray;
+    for (const rec of this.partRecords) {
+      const mat = rec.mesh.material;
+      if (!active) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+        if (xray) {
+          mat.opacity = Math.min(rec.baseOpacity, 0.32);
+          mat.transparent = true;
+          mat.depthWrite = false;
+        } else {
+          mat.opacity = rec.baseOpacity;
+          mat.transparent = rec.baseTransparent;
+          mat.depthWrite = !rec.baseTransparent;
+        }
+        mat.needsUpdate = true;
+        if (rec.edges) {
+          rec.edges.material.color.setHex(0x0f172a);
+          rec.edges.material.opacity = xray ? 0.55 : 0.45;
+        }
+      } else if (rec.meta.name === active) {
+        mat.emissive.setHex(0x38bdf8);
+        mat.emissiveIntensity = 0.28;
+        if (xray) {
+          mat.opacity = Math.min(rec.baseOpacity, 0.50);
+          mat.transparent = true;
+          mat.depthWrite = false;
+        } else {
+          mat.opacity = rec.baseOpacity;
+          mat.transparent = rec.baseTransparent;
+          mat.depthWrite = !rec.baseTransparent;
+        }
+        mat.needsUpdate = true;
+        if (rec.edges) {
+          rec.edges.material.color.setHex(0x7dd3fc);
+          rec.edges.material.opacity = 0.85;
+        }
+      } else {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+        mat.opacity = Math.min(rec.baseOpacity, xray ? 0.16 : 0.28);
+        mat.transparent = true;
+        mat.depthWrite = false;
+        mat.needsUpdate = true;
+        if (rec.edges) {
+          rec.edges.material.color.setHex(0x0f172a);
+          rec.edges.material.opacity = 0.12;
+        }
+      }
     }
   }
 

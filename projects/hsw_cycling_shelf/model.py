@@ -322,15 +322,19 @@ def create_fit_test(cfg: Config) -> Part:
 
 def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
+    shelf = create_shelf(cfg)
+    bb = shelf.bounding_box()
+    dx = -(bb.min.X + bb.size.X / 2.0)
+    dy = -(bb.min.Y + bb.size.Y / 2.0)
     return [
         {
             "name": "shelf",
-            "shape": create_shelf(cfg),
+            "shape": shelf,
             "color": (0.90, 0.90, 0.92),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy, 0.0),
         },
         {
             "name": "fit_test",
@@ -338,8 +342,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.30, 0.65, 0.90),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (cfg.width / 2.0 + 60.0, 0.0, 0.0),
-            "exploded_offset": (cfg.width / 2.0 + 80.0, 0.0, 0.0),
+            "assembly_offset": (dx + cfg.width / 2.0 + 60.0, dy, 0.0),
+            "exploded_offset": (dx + cfg.width / 2.0 + 80.0, dy, 0.0),
         },
     ]
 

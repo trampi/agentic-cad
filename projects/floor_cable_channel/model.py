@@ -390,6 +390,7 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     cap_m = create_end_cap(cfg, male=True)
     cap_f = create_end_cap(cfg, male=False)
     L = cfg.segment_length
+    cx = -L / 2.0
     gap = 20.0
     return [
         {
@@ -398,8 +399,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.55, 0.38, 0.22),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (-gap, 0.0, 0.0),
+            "assembly_offset": (cx, 0.0, 0.0),
+            "exploded_offset": (cx - gap, 0.0, 0.0),
         },
         {
             "name": "segment",
@@ -407,8 +408,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.76, 0.58, 0.38),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (cx, 0.0, 0.0),
+            "exploded_offset": (cx, 0.0, 0.0),
         },
         {
             "name": "end_cap_female",
@@ -416,8 +417,8 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
             "color": (0.55, 0.38, 0.22),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (L, 0.0, 0.0),
-            "exploded_offset": (L + gap, 0.0, 0.0),
+            "assembly_offset": (cx + L, 0.0, 0.0),
+            "exploded_offset": (cx + L + gap, 0.0, 0.0),
         },
     ]
 

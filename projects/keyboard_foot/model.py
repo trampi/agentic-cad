@@ -382,15 +382,19 @@ def create_keyboard_foot(cfg: Config) -> Part:
 
 def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
+    foot = create_keyboard_foot(cfg)
+    bb = foot.bounding_box()
+    dx = -(bb.min.X + bb.size.X / 2.0)
+    dy = -(bb.min.Y + bb.size.Y / 2.0)
     return [
         {
             "name": "keyboard_foot",
-            "shape": create_keyboard_foot(cfg),
+            "shape": foot,
             "color": (0.25, 0.45, 0.75),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy, 0.0),
         }
     ]
 

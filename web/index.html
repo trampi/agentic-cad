@@ -25,6 +25,15 @@
           <p id="repo-subtitle" class="muted">Single-source Python CAD models — instant 3D preview &amp; client-side WASM customizer.</p>
         </div>
       </div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm open-settings-btn" type="button" aria-label="Settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          Settings
+        </button>
+      </div>
     </header>
 
     <main class="gallery-main">
@@ -47,6 +56,13 @@
           <span class="dot"></span>
           <span id="kernel-status-text">Static Preview</span>
         </div>
+        <button class="btn btn-ghost btn-sm open-settings-btn" type="button" aria-label="Settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          Settings
+        </button>
       </div>
     </header>
 
@@ -64,6 +80,7 @@
           </div>
           <div class="btn-group">
             <button id="toggle-edges-btn" class="btn btn-sm active" type="button">Edges</button>
+            <button id="toggle-xray-btn" class="btn btn-sm" type="button">X-Ray</button>
             <button id="toggle-grid-btn" class="btn btn-sm active" type="button">Bed Grid</button>
             <button id="toggle-ref-btn" class="btn btn-sm active hidden" type="button">Reference</button>
             <button id="toggle-exploded-btn" class="btn btn-sm hidden" type="button">Exploded</button>
@@ -156,6 +173,37 @@
         <button id="lightbox-next-btn" class="lightbox-nav lightbox-next" type="button" aria-label="Next photo">&rsaquo;</button>
       </div>
       <div id="lightbox-caption" class="lightbox-caption"></div>
+    </div>
+  </div>
+
+  <!-- Global Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settings-modal-title">Settings</h2>
+        <button id="settings-close-btn" class="btn btn-ghost btn-xs" type="button" aria-label="Close settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-field">
+          <label for="bed-preset-select">3D Printer Bed Size</label>
+          <select id="bed-preset-select" class="settings-input"></select>
+        </div>
+        <div class="settings-row-2">
+          <div class="settings-field">
+            <label for="bed-x-input">Width X (mm)</label>
+            <input id="bed-x-input" class="settings-input" type="number" min="50" max="1000" step="1" />
+          </div>
+          <div class="settings-field">
+            <label for="bed-y-input">Depth Y (mm)</label>
+            <input id="bed-y-input" class="settings-input" type="number" min="50" max="1000" step="1" />
+          </div>
+        </div>
+        <p id="bed-size-summary" class="muted settings-note"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="settings-reset-btn" class="btn btn-ghost btn-sm" type="button">Reset Default</button>
+        <button id="settings-done-btn" class="btn btn-primary btn-sm" type="button">Done</button>
+      </div>
     </div>
   </div>
 

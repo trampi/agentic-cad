@@ -639,15 +639,19 @@ def create_ssd_cradle(cfg: Config) -> Part:
 
 def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     """Return structured part definitions for static & interactive web previews."""
+    cradle = create_ssd_cradle(cfg)
+    bb = cradle.bounding_box()
+    dx = -(bb.min.X + bb.size.X / 2.0)
+    dy = -(bb.min.Y + bb.size.Y / 2.0)
     return [
         {
             "name": "ssd_cradle",
-            "shape": create_ssd_cradle(cfg),
+            "shape": cradle,
             "color": (0.20, 0.45, 0.72),
             "opacity": 1.0,
             "printable": True,
-            "assembly_offset": (0.0, 0.0, 0.0),
-            "exploded_offset": (0.0, 0.0, 0.0),
+            "assembly_offset": (dx, dy, 0.0),
+            "exploded_offset": (dx, dy, 0.0),
         }
     ]
 
