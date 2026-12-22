@@ -394,6 +394,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import time
 import types
 from dataclasses import fields, is_dataclass
 from pathlib import Path
@@ -531,13 +532,80 @@ def _coerce_cfg(cfg_cls, params):
             kwargs[f.name] = val
     return cfg_cls(**kwargs)
 
-def build_model_payload(params_json, tolerance=0.2):
+def _fast_tessellate(shape, tolerance=0.2, angular_tolerance=0.3):
+    """Mesh and pack a build123d Shape directly into float32/uint32 arrays.
+
+    Avoids build123d.Shape.tessellate()'s per-vertex Vector() allocations,
+    unconditional .Transformed() calls, and 3x t.Value() calls per triangle,
+    which are very expensive across the Pyodide/OCP.wasm boundary.
+    Returns (pos_bytes, idx_bytes, vert_count, tri_count, mesh_ms, pack_ms).
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopLoc import TopLoc_Location
+
+    tol = float(tolerance)
+    ang_tol = float(angular_tolerance)
+    wrapped = shape.wrapped
+
+    t_mesh0 = time.perf_counter()
+    if not BRepTools.Triangulation_s(wrapped, tol):
+        BRepMesh_IncrementalMesh(wrapped, tol, True, ang_tol, False)
+    mesh_ms = (time.perf_counter() - t_mesh0) * 1000.0
+
+    t_pack0 = time.perf_counter()
+    pos = array.array("f")
+    idx = array.array("I")
+    offset = 0
+    loc = TopLoc_Location()
+
+    for face in shape.faces():
+        fw = face.wrapped
+        if fw is None:
+            continue
+        poly = BRep_Tool.Triangulation_s(fw, loc)
+        if poly is None:
+            continue
+        nb_nodes = poly.NbNodes()
+        nb_tris = poly.NbTriangles()
+        if nb_nodes <= 0 or nb_tris <= 0:
+            continue
+        if loc.IsIdentity():
+            for i in range(1, nb_nodes + 1):
+                p = poly.Node(i)
+                pos.extend((p.X(), p.Y(), p.Z()))
+        else:
+            trsf = loc.Transformation()
+            for i in range(1, nb_nodes + 1):
+                p = poly.Node(i).Transformed(trsf)
+                pos.extend((p.X(), p.Y(), p.Z()))
+        base = offset - 1
+        if fw.Orientation() == TopAbs_REVERSED:
+            for i in range(1, nb_tris + 1):
+                a, b, c = poly.Triangle(i).Get()
+                idx.extend((a + base, c + base, b + base))
+        else:
+            for i in range(1, nb_tris + 1):
+                a, b, c = poly.Triangle(i).Get()
+                idx.extend((a + base, b + base, c + base))
+        offset += nb_nodes
+
+    pos_bytes = bytes(memoryview(pos).cast("B"))
+    idx_bytes = bytes(memoryview(idx).cast("B"))
+    pack_ms = (time.perf_counter() - t_pack0) * 1000.0
+    return pos_bytes, idx_bytes, offset, len(idx) // 3, mesh_ms, pack_ms
+
+def build_model_payload(params_json, tolerance=0.2, angular_tolerance=0.3):
     global _LAST_PARTS, _LAST_CFG
     import model
+    t_total0 = time.perf_counter()
     params = json.loads(params_json)
     cfg = _coerce_cfg(model.Config, params)
     _LAST_CFG = cfg
 
+    t_build0 = time.perf_counter()
     if hasattr(model, "build_web_parts"):
         parts = model.build_web_parts(cfg)
     else:
@@ -558,20 +626,39 @@ def build_model_payload(params_json, tolerance=0.2):
                         "assembly_offset": (0.0, 0.0, 0.0),
                         "exploded_offset": (0.0, 0.0, 0.0),
                     })
+    build_ms = (time.perf_counter() - t_build0) * 1000.0
 
     _LAST_PARTS = parts
     part_outputs = []
     metrics = []
+    part_timings = []
+    tessellate_total_ms = 0.0
+    pack_total_ms = 0.0
+    metrics_total_ms = 0.0
 
     for item in parts:
         shape = item["shape"]
         preview_shape = item.get("assembly_shape", shape)
-        verts, tris = preview_shape.tessellate(float(tolerance))
-        pos_arr = array.array("f", [c for v in verts for c in (float(v.X), float(v.Y), float(v.Z))])
-        idx_arr = array.array("I", [i for t in tris for i in (int(t[0]), int(t[1]), int(t[2]))])
 
-        pos_bytes = bytes(memoryview(pos_arr).cast("B"))
-        idx_bytes = bytes(memoryview(idx_arr).cast("B"))
+        try:
+            pos_bytes, idx_bytes, n_verts, n_tris, tess_ms, pack_ms = _fast_tessellate(
+                preview_shape, float(tolerance), float(angular_tolerance)
+            )
+        except Exception:
+            t_tess0 = time.perf_counter()
+            verts, tris = preview_shape.tessellate(float(tolerance), float(angular_tolerance))
+            tess_ms = (time.perf_counter() - t_tess0) * 1000.0
+            t_pack0 = time.perf_counter()
+            pos_arr = array.array("f", [c for v in verts for c in (float(v.X), float(v.Y), float(v.Z))])
+            idx_arr = array.array("I", [i for t in tris for i in (int(t[0]), int(t[1]), int(t[2]))])
+            pos_bytes = bytes(memoryview(pos_arr).cast("B"))
+            idx_bytes = bytes(memoryview(idx_arr).cast("B"))
+            n_verts = len(verts)
+            n_tris = len(tris)
+            pack_ms = (time.perf_counter() - t_pack0) * 1000.0
+
+        tessellate_total_ms += tess_ms
+        pack_total_ms += pack_ms
 
         part_outputs.append({
             "name": item["name"],
@@ -584,12 +671,36 @@ def build_model_payload(params_json, tolerance=0.2):
             "idx_bytes": idx_bytes,
         })
 
+        p_metrics_ms = 0.0
         if item.get("printable", True) and hasattr(model, "analyze_part_geometry"):
+            t_met0 = time.perf_counter()
             metrics.append(model.analyze_part_geometry(item["name"], shape))
+            p_metrics_ms = (time.perf_counter() - t_met0) * 1000.0
+            metrics_total_ms += p_metrics_ms
+
+        part_timings.append({
+            "name": item["name"],
+            "verts": n_verts,
+            "tris": n_tris,
+            "tessellate_ms": round(tess_ms, 1),
+            "pack_ms": round(pack_ms, 1),
+            "metrics_ms": round(p_metrics_ms, 1),
+        })
+
+    total_py_ms = (time.perf_counter() - t_total0) * 1000.0
+    timings = {
+        "build_ms": round(build_ms, 1),
+        "tessellate_ms": round(tessellate_total_ms, 1),
+        "pack_ms": round(pack_total_ms, 1),
+        "metrics_ms": round(metrics_total_ms, 1),
+        "total_py_ms": round(total_py_ms, 1),
+        "parts": part_timings,
+    }
 
     return {
         "parts": part_outputs,
         "metrics_json": json.dumps(metrics),
+        "timings_json": json.dumps(timings),
     }
 
 def export_part_stl_bytes(part_name):
@@ -915,7 +1026,10 @@ async function handleMessage(msg) {
 
       const pyParts = pyResult.get("parts");
       const metricsJson = takeJsValue(pyResult.get("metrics_json"));
+      const timingsJson = takeJsValue(pyResult.get("timings_json"));
+      const timings = timingsJson ? JSON.parse(timingsJson) : null;
 
+      const tMarshal0 = performance.now();
       const jsParts = [];
       const transferables = [];
 
@@ -947,10 +1061,18 @@ async function handleMessage(msg) {
       pyParts.destroy();
       pyResult.destroy();
 
+      const jsMarshalMs = Math.round((performance.now() - tMarshal0) * 10) / 10;
+      if (timings) {
+        timings.js_marshal_ms = jsMarshalMs;
+      }
+
       const elapsedMs = Math.round(performance.now() - t0);
       setPhase("ready");
       emitStatus("ready", `Live CAD Ready (${elapsedMs} ms)`);
-      workerLog("info", `build:${msg.slug}`, `Rebuilt ${jsParts.length} part(s) in ${elapsedMs} ms`);
+      const summary = timings
+        ? `Rebuilt ${jsParts.length} part(s) in ${elapsedMs} ms (build=${timings.build_ms} ms, tess=${timings.tessellate_ms} ms, pack=${timings.pack_ms} ms, metrics=${timings.metrics_ms} ms, js=${jsMarshalMs} ms)`
+        : `Rebuilt ${jsParts.length} part(s) in ${elapsedMs} ms`;
+      workerLog("info", `build:${msg.slug}`, summary, timings);
 
       self.postMessage(
         {
@@ -959,6 +1081,7 @@ async function handleMessage(msg) {
           slug: msg.slug,
           parts: jsParts,
           metrics: JSON.parse(metricsJson),
+          timings,
           elapsedMs,
           versions: kernelMeta,
           cacheStats: { ...cacheStats },

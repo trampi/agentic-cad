@@ -593,6 +593,7 @@ function ensureWorker() {
       buildInFlight = false;
       cadDebug.buildCount++;
       cadDebug.lastError = null;
+      if (msg.timings) cadDebug.lastTimings = msg.timings;
       if (msg.versions) cadDebug.kernelVersions = msg.versions;
       if (msg.cacheStats) cadDebug.cacheStats = msg.cacheStats;
       hideErrorBanner();
