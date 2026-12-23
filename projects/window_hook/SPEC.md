@@ -1,6 +1,6 @@
 # Project Specification: `window_hook` (17 mm Window Clip)
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-12-06` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

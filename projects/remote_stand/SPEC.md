@@ -1,6 +1,6 @@
 # Project Specification: Sculptural 4-Slot Couch-Table Remote Stand
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-11-14` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

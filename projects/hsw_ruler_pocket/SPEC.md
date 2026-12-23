@@ -1,6 +1,6 @@
 # Project Specification: `hsw_ruler_pocket`
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-12-17` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

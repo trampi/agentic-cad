@@ -213,11 +213,51 @@ def verify_worker_bootstrap_all_projects(site_dir: Path) -> None:
     versions = json.loads(ns["collect_runtime_versions"]())
     print(f"  • Local runtime versions: {versions}")
 
+    dates = [c.get("created_at", "") for c in projects]
+    for card in projects:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", card.get("created_at", "")):
+            raise AssertionError(f"{card['slug']}: missing/invalid ISO created_at={card.get('created_at')!r}")
+        if (card.get("est_grams") or 0) <= 0 or (card.get("est_minutes") or 0) <= 0:
+            raise AssertionError(
+                f"{card['slug']}: invalid print estimate est_grams={card.get('est_grams')}, est_minutes={card.get('est_minutes')}"
+            )
+    expected_sorted = sorted(
+        projects, key=lambda c: (c.get("created_at", ""), c["slug"]), reverse=True
+    )
+    if [c["slug"] for c in projects] != [c["slug"] for c in expected_sorted]:
+        raise AssertionError(
+            f"Gallery projects are not sorted newest-first: {[(c['slug'], c['created_at']) for c in projects]}"
+        )
+    print(f"  ✓ Gallery metadata verified: {len(projects)} projects sorted newest-first ({dates[0]} .. {dates[-1]})")
+
     for card in projects:
         slug = card["slug"]
         proj_dir = site_dir / "projects" / slug
         proj_manifest = json.loads((proj_dir / "manifest.json").read_text(encoding="utf-8"))
         model_source = (proj_dir / "model.py").read_text(encoding="utf-8")
+
+        recipe = proj_manifest.get("print_recipe")
+        if not isinstance(recipe, dict) or not recipe.get("supports") or not recipe.get("hardware"):
+            raise AssertionError(f"{slug}: missing or incomplete print_recipe in manifest.json: {recipe!r}")
+
+        for m in proj_manifest.get("metrics") or []:
+            if (m.get("area_mm2") or 0) <= 0:
+                raise AssertionError(f"{slug}/{m.get('name')}: missing positive area_mm2 in manifest metrics")
+
+        part_names = {p["name"] for p in proj_manifest.get("parts") or []}
+        param_dims = proj_manifest.get("param_dimensions") or {}
+        numeric_schema_keys = [
+            f["key"] for f in (proj_manifest.get("schema") or []) if f.get("type") in ("number", "integer")
+        ]
+        for key in numeric_schema_keys:
+            spec = param_dims.get(key)
+            if not isinstance(spec, dict) or spec.get("part") not in part_names:
+                raise AssertionError(f"{slug}: invalid or missing param_dimensions[{key!r}] = {spec!r} (parts={part_names})")
+            for coord_key in ("p1", "p2", "center", "edge", "origin", "axis", "start_vec", "normal", "offset"):
+                if coord_key in spec:
+                    vec = spec[coord_key]
+                    if not (isinstance(vec, list) and len(vec) == 3 and all(isinstance(v, (int, float)) for v in vec)):
+                        raise AssertionError(f"{slug}: param_dimensions[{key!r}].{coord_key} invalid: {vec!r}")
 
         ns["install_stubs"](proj_manifest.get("extra_deps") or [])
         ns["load_project_source"](model_source)
@@ -242,6 +282,12 @@ def verify_worker_bootstrap_all_projects(site_dir: Path) -> None:
         target_field = numeric_fields[0]
         new_val = pick_perturbed_numeric_value(target_field)
         perturbed_res = ns["build_model_payload"](json.dumps({target_field["key"]: new_val}))
+        pert_metrics = json.loads(perturbed_res["metrics_json"])
+        pert_dims = json.loads(perturbed_res["dimensions_json"])
+        if any((m.get("area_mm2") or 0) <= 0 for m in pert_metrics):
+            raise AssertionError(f"{slug}: build_model_payload missing area_mm2 after perturbation")
+        if target_field["key"] not in pert_dims:
+            raise AssertionError(f"{slug}: build_model_payload dimensions_json missing {target_field['key']!r}")
 
         base_sig = (
             base_res["metrics_json"],
@@ -322,6 +368,172 @@ def _adjust_slider_in_dom(page: Any, key: str, value: float | int) -> None:
     )
 
 
+def _assert_no_overflow_or_overlap(page: Any, label: str, selectors: List[str]) -> None:
+    report = page.evaluate(
+        """(selectors) => {
+            const vw = window.innerWidth;
+            const scrollW = document.documentElement.scrollWidth;
+            const boxes = [];
+            const missing = [];
+            for (const sel of selectors) {
+                const el = document.querySelector(sel);
+                if (!el) {
+                    missing.push(sel);
+                    continue;
+                }
+                const style = window.getComputedStyle(el);
+                if (style.display === "none" || style.visibility === "hidden") continue;
+                const r = el.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) continue;
+                boxes.push({ sel, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+            }
+            const outOfBounds = boxes.filter((b) => b.left < -1 || b.right > vw + 1);
+            const overlaps = [];
+            for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                    const a = boxes[i];
+                    const b = boxes[j];
+                    const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+                    const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+                    if (ix * iy > 1) {
+                        overlaps.push({ a: a.sel, b: b.sel, area: Math.round(ix * iy) });
+                    }
+                }
+            }
+            return { vw, scrollW, missing, outOfBounds, overlaps };
+        }""",
+        selectors,
+    )
+    if report["scrollW"] > report["vw"] + 1:
+        raise AssertionError(
+            f"{label}: horizontal overflow detected (scrollWidth={report['scrollW']} > innerWidth={report['vw']})"
+        )
+    if report["missing"]:
+        raise AssertionError(f"{label}: missing expected responsive elements: {report['missing']}")
+    if report["outOfBounds"]:
+        raise AssertionError(f"{label}: element(s) clipped outside viewport width {report['vw']}: {report['outOfBounds']}")
+    if report["overlaps"]:
+        raise AssertionError(f"{label}: overlapping header controls detected: {report['overlaps']}")
+
+
+def _verify_responsive_viewports(browser: Any, base_url: str, project_slug: str) -> None:
+    print("  • Checking responsive gallery & workspace layouts across mobile/tablet viewports...")
+
+    # Gallery checks across narrow phone (360x740), phone (390x844), and tablet (768x1024)
+    for vw, vh in ((360, 740), (390, 844), (768, 1024)):
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        errors: List[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{base_url}/", wait_until="networkidle", timeout=30_000)
+            page.wait_for_selector(".project-card", timeout=15_000)
+            page.wait_for_timeout(120)
+            _assert_no_overflow_or_overlap(
+                page,
+                f"gallery@{vw}x{vh}",
+                ["#gallery-view .brand", "#gallery-view .topbar-actions"],
+            )
+            bounds = page.evaluate(
+                """() => {
+                    const vw = window.innerWidth;
+                    return ["#gallery-search", "#gallery-sort", ".project-card"].map((sel) => {
+                        const r = document.querySelector(sel).getBoundingClientRect();
+                        return { sel, left: r.left, right: r.right, width: r.width, vw };
+                    });
+                }"""
+            )
+            for item in bounds:
+                if item["width"] <= 0 or item["left"] < -1 or item["right"] > item["vw"] + 1:
+                    raise AssertionError(f"gallery@{vw}x{vh}: control out of bounds: {item}")
+            if errors:
+                raise AssertionError(f"gallery@{vw}x{vh}: page errors: {errors}")
+        finally:
+            ctx.close()
+
+    # Workspace checks across phone (390x844) and tablet (768x1024)
+    for vw, vh in ((390, 844), (768, 1024)):
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{base_url}/?project={project_slug}", wait_until="networkidle", timeout=30_000)
+            page.wait_for_selector("#viewport-canvas-wrap canvas", timeout=15_000)
+            page.wait_for_timeout(200)
+            _assert_no_overflow_or_overlap(
+                page,
+                f"workspace@{vw}x{vh}",
+                ["#back-btn", "#project-title", "#kernel-status", "#workspace-view .open-settings-btn"],
+            )
+
+            canvas_box = page.locator("#viewport-canvas-wrap canvas").bounding_box()
+            if not canvas_box or canvas_box["width"] < 200 or canvas_box["height"] < 200:
+                raise AssertionError(f"workspace@{vw}x{vh}: 3D canvas too small or hidden: {canvas_box}")
+
+            if not page.locator("#sheet-handle-bar").is_visible():
+                raise AssertionError(f"workspace@{vw}x{vh}: expected mobile .sheet-handle-bar to be visible")
+
+            if vw == 390:
+                sidebar = page.locator("#workspace-sidebar")
+                footer = page.locator(".sidebar-footer")
+                if not sidebar.evaluate("el => el.classList.contains('sheet-half')"):
+                    raise AssertionError("workspace@390x844: expected bottom sheet to start in .sheet-half")
+                half_h = sidebar.bounding_box()["height"]
+                footer_half = footer.bounding_box()
+                if footer_half["y"] + footer_half["height"] > vh + 1:
+                    raise AssertionError(f"workspace@390x844: footer clipped in sheet-half: {footer_half}")
+
+                # Toggle button: half -> full -> half
+                page.click("#sheet-toggle-btn")
+                page.wait_for_timeout(320)
+                if not sidebar.evaluate("el => el.classList.contains('sheet-full')"):
+                    raise AssertionError("workspace@390x844: toggle button did not switch sheet-half -> sheet-full")
+                full_h = sidebar.bounding_box()["height"]
+                if full_h <= half_h + 60:
+                    raise AssertionError(f"workspace@390x844: sheet-full height {full_h} not > sheet-half {half_h} + 60")
+                footer_full = footer.bounding_box()
+                if footer_full["y"] + footer_full["height"] > vh + 1:
+                    raise AssertionError(f"workspace@390x844: footer clipped in sheet-full: {footer_full}")
+
+                page.click("#sheet-toggle-btn")
+                page.wait_for_timeout(320)
+                if not sidebar.evaluate("el => el.classList.contains('sheet-half')"):
+                    raise AssertionError("workspace@390x844: toggle button did not switch sheet-full -> sheet-half")
+
+                # Handle bar click cycle: half -> full -> peek -> half
+                def tap_handle() -> None:
+                    box = page.locator("#sheet-handle-bar").bounding_box()
+                    if not box:
+                        raise AssertionError("workspace@390x844: #sheet-handle-bar bounding box missing")
+                    page.mouse.click(box["x"] + box["width"] * 0.45, box["y"] + box["height"] * 0.5)
+
+                tap_handle()
+                page.wait_for_timeout(320)
+                if not sidebar.evaluate("el => el.classList.contains('sheet-full')"):
+                    raise AssertionError("workspace@390x844: handle tap did not cycle half -> full")
+
+                tap_handle()
+                page.wait_for_timeout(320)
+                if not sidebar.evaluate("el => el.classList.contains('sheet-peek')"):
+                    raise AssertionError("workspace@390x844: handle tap did not cycle full -> peek")
+                peek_h = sidebar.bounding_box()["height"]
+                if peek_h > 80:
+                    raise AssertionError(f"workspace@390x844: expected sheet-peek height <= 80, got {peek_h}")
+
+                tap_handle()
+                page.wait_for_timeout(320)
+                if not sidebar.evaluate("el => el.classList.contains('sheet-half')"):
+                    raise AssertionError("workspace@390x844: handle tap did not cycle peek -> half")
+
+            if errors:
+                raise AssertionError(f"workspace@{vw}x{vh}: page errors: {errors}")
+        finally:
+            ctx.close()
+
+    print("  ✓ Responsive viewports verified (gallery 360×740/390×844/768×1024, workspace 390×844/768×1024 + bottom sheet)")
+
+
 def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: float) -> None:
     print(f"\n== Stage 2: Running Headless Chromium Playwright E2E Slider Test (project='{project_slug}') ==")
     try:
@@ -366,22 +578,79 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
         page.on("request", lambda req: requested_urls.append(req.url))
 
         try:
-            # 1. Gallery load & navigation into project workspace
+            # 1. Gallery load, default newest-first order, search & sort
             print(f"  • Opening gallery at {base_url}/ ...")
             page.goto(f"{base_url}/", wait_until="networkidle", timeout=30_000)
             page.wait_for_selector(".project-card", timeout=15_000)
 
+            first_card_href = page.locator(".project-card a.card-cta").first.get_attribute("href") or ""
+            if "project=toothbrush_holder" not in first_card_href:
+                raise AssertionError(f"Expected newest project (toothbrush_holder) first, got href={first_card_href!r}")
+            page.fill("#gallery-search", "hose hook")
+            page.wait_for_timeout(100)
+            if page.locator(".project-card").count() != 1:
+                raise AssertionError("Gallery search for 'hose hook' did not filter to 1 card")
+            page.click("#gallery-search-clear")
+            page.select_option("#gallery-sort", "title-asc")
+            page.wait_for_timeout(100)
+            page.select_option("#gallery-sort", "date-desc")
+            print("  ✓ Gallery default sort (newest first), search, and sort switcher verified")
+
             target_selector = f'a.card-cta[href*="project={project_slug}"]'
             page.click(target_selector)
             page.wait_for_selector("#viewport-canvas-wrap canvas", timeout=15_000)
-            page.wait_for_selector("#metrics-container .metric-card", timeout=15_000)
             page.wait_for_selector('#controls-container input[type="range"]', timeout=15_000)
 
             if page_errors:
                 raise AssertionError(f"Uncaught page errors during workspace load: {page_errors}")
 
+            # 1b. Hover-slider 3D dimension callout (single occurrence, only while hovered)
+            first_row = page.locator(f'.control-row[data-param-key="{first_field["key"]}"]')
+            first_row.hover()
+            page.wait_for_timeout(120)
+            hover_pills = page.locator("#viewport-dim-labels .dim-label-hover")
+            if hover_pills.count() != 1:
+                raise AssertionError(f"Expected 1 hover dimension pill on slider hover, saw {hover_pills.count()}")
+            hover_text = hover_pills.first.inner_text()
+            if str(first_field["default"]).rstrip(".0") not in hover_text and first_field["label"] not in hover_text:
+                raise AssertionError(f"Unexpected hover dimension label text: {hover_text!r}")
+            page.mouse.move(10, 10)
+            page.wait_for_timeout(120)
+            if page.locator("#viewport-dim-labels .dim-label-hover").count() != 0:
+                raise AssertionError("Hover dimension pill did not clear when leaving slider")
+            print(f"  ✓ Hover-slider 3D dimension callout verified ('{hover_text}')")
+
+            # 1c. Overall Dims toggle, Studio toggle, and Shortcuts popover
+            page.click("#toggle-dims-btn")
+            page.wait_for_timeout(120)
+            bbox_pills = page.locator("#viewport-dim-labels .dim-label-bbox")
+            if bbox_pills.count() != 3:
+                raise AssertionError(f"Expected 3 bounding-box dimension pills, saw {bbox_pills.count()}")
+            page.click("#toggle-dims-btn")
+            page.wait_for_timeout(80)
+            if bbox_pills.count() != 0:
+                raise AssertionError("Bounding-box dimension pills did not clear when toggled off")
+
+            page.click("#toggle-studio-btn")
+            if not page.locator("#viewport-pane.studio-light").count():
+                raise AssertionError("Studio theme toggle did not enable light studio mode")
+            page.click("#toggle-studio-btn")
+
+            page.click("#shortcuts-btn")
+            if page.locator("#shortcuts-popover.hidden").count():
+                raise AssertionError("Shortcuts popover did not open")
+            page.keyboard.press("Escape")
+            if not page.locator("#shortcuts-popover.hidden").count():
+                raise AssertionError("Shortcuts popover did not close on Escape")
+            print("  ✓ Viewport Dims toggle, Light/Dark studio toggle, and Shortcuts popover verified")
+
+            # 1d. Inspect Print & Metrics tab (estimator, recipe, metrics, CLI)
+            page.click('button.sidebar-tab[data-tab="metrics"]')
+            page.wait_for_selector("#print-estimate-card .estimate-stat", timeout=10_000)
+            page.wait_for_selector("#print-recipe-card .recipe-row", timeout=10_000)
             initial_metrics = page.inner_text("#metrics-container")
             initial_cli = page.inner_text("#cli-command")
+            page.click('button.sidebar-tab[data-tab="customize"]')
 
             # 2. Cold WASM kernel activation triggered by adjusting first slider
             val_1 = pick_perturbed_numeric_value(first_field)
@@ -391,15 +660,22 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
             )
             _adjust_slider_in_dom(page, first_field["key"], val_1)
 
-            if first_field.get("cli"):
-                updated_cli = page.inner_text("#cli-command")
-                if first_field["cli"] not in updated_cli or updated_cli == initial_cli:
-                    raise AssertionError(
-                        f"CLI preview did not update after slider input: '{updated_cli}'"
-                    )
+            # Verify per-parameter dirty state indicator & badge
+            if not first_row.evaluate("el => el.classList.contains('is-modified')"):
+                raise AssertionError(f"Expected control row '{first_field['key']}' to gain .is-modified")
+            if page.locator("#customize-dirty-badge").inner_text().strip() != "1":
+                raise AssertionError("Expected Customize tab dirty badge to show '1'")
 
             state_1 = _wait_for_wasm_build(page, target_build_count=1, timeout_s=timeout_s)
+            page.click('button.sidebar-tab[data-tab="metrics"]')
             after_metrics_1 = page.inner_text("#metrics-container")
+            updated_cli = page.inner_text("#cli-command")
+            page.click('button.sidebar-tab[data-tab="customize"]')
+
+            if first_field.get("cli") and (first_field["cli"] not in updated_cli or updated_cli == initial_cli):
+                raise AssertionError(
+                    f"CLI preview did not update after slider input: '{updated_cli}'"
+                )
 
             init_core_logs = sum("[CAD Worker][init:core-pkgs] Loaded " in line for line in console_lines)
             if state_1["initAttempts"] != 1 or init_core_logs > 1:
@@ -414,6 +690,16 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
             print(
                 f"  ✓ Cold WASM build succeeded (versions={state_1['versions']}, status='{state_1['statusText']}')"
             )
+
+            # 2b. Verify individual per-parameter reset clears .is-modified
+            first_row.locator(".param-reset-btn").click()
+            page.wait_for_timeout(120)
+            if first_row.evaluate("el => el.classList.contains('is-modified')"):
+                raise AssertionError(f"Individual reset button did not clear .is-modified on '{first_field['key']}'")
+            state_reset = _wait_for_wasm_build(
+                page, target_build_count=state_1["buildCount"] + 1, timeout_s=30.0
+            )
+            print("  ✓ Individual parameter reset verified")
 
             # 3. Warm in-RAM rapid slider drag simulation
             val_2 = pick_perturbed_numeric_value(second_field)
@@ -432,7 +718,7 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
 
             t_warm0 = time.monotonic()
             state_2 = _wait_for_wasm_build(
-                page, target_build_count=state_1["buildCount"] + 1, timeout_s=30.0
+                page, target_build_count=state_reset["buildCount"] + 1, timeout_s=30.0
             )
             warm_s = time.monotonic() - t_warm0
             if state_2["initAttempts"] != 1:
@@ -492,6 +778,9 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
             print(
                 f"  ✓ Cached reload build succeeded (cache hits={cache_hits}, status='{state_reload['statusText']}', 0 PyPI requests)"
             )
+
+            # 5. Responsive layout checks across mobile & tablet viewports
+            _verify_responsive_viewports(browser, base_url, project_slug)
         except Exception:
             print("\n--- Browser Console Log Tail ---", file=sys.stderr)
             for line in console_lines[-50:]:

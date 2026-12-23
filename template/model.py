@@ -101,6 +101,23 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    hw = cfg.width / 2.0
+    hl = cfg.length / 2.0
+    t = cfg.thickness
+    r_eff = min(cfg.corner_radius, min(cfg.width, cfg.length) / 2.0 - 0.1)
+    hx = cfg.hole_x_offset
+    return {
+        "width": {"type": "linear", "part": "base_plate", "p1": [-hw, -hl, t], "p2": [hw, -hl, t], "offset": [0.0, -8.0, 0.0]},
+        "length": {"type": "linear", "part": "base_plate", "p1": [hw, -hl, t], "p2": [hw, hl, t], "offset": [8.0, 0.0, 0.0]},
+        "thickness": {"type": "linear", "part": "base_plate", "p1": [hw, -hl, 0.0], "p2": [hw, -hl, t], "offset": [8.0, -8.0, 0.0]},
+        "corner_radius": {"type": "radius", "part": "base_plate", "center": [hw - r_eff, hl - r_eff, t], "edge": [hw, hl - r_eff, t], "normal": [0.0, 0.0, 1.0], "offset": [7.0, 7.0, 4.0]},
+        "hole_diameter": {"type": "diameter", "part": "base_plate", "center": [hx, 0.0, t], "normal": [0.0, 0.0, 1.0], "radius": cfg.hole_diameter / 2.0, "offset": [0.0, -10.0, 6.0]},
+        "hole_margin": {"type": "linear", "part": "base_plate", "p1": [hx, 0.0, t], "p2": [hw, 0.0, t], "offset": [0.0, 8.0, 2.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

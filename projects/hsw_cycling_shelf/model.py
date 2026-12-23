@@ -348,6 +348,39 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    hw = cfg.width / 2.0
+    d = cfg.depth
+    ft = cfg.floor_thickness
+    lh = cfg.lip_height
+    lt = cfg.lip_thickness
+    r_eff = max(0.0, min(cfg.corner_radius, ft - 0.5, lt - 0.5 if lh > 0.0 else ft - 0.5))
+    px = cfg.prong_center_x
+    pz = cfg.prong_center_z
+    in_a = cfg.socket_apothem
+    out_a = cfg.socket_outer_apothem
+    r_hex = cfg.hex_size / 2.0
+    pitch_z = cfg.hex_size + cfg.hex_rib
+
+    return {
+        "width": {"type": "linear", "part": "shelf", "p1": [-hw, ft, d], "p2": [hw, ft, d], "offset": [0.0, 12.0, 12.0]},
+        "depth": {"type": "linear", "part": "shelf", "p1": [hw, 0.0, 0.0], "p2": [hw, 0.0, d], "offset": [16.0, 0.0, 0.0]},
+        "rear_extension": {"type": "linear", "part": "shelf", "p1": [px, -cfg.socket_depth, 0.0], "p2": [px, -cfg.socket_depth, cfg.rear_extension], "offset": [14.0, -10.0, 0.0]},
+        "floor_thickness": {"type": "linear", "part": "shelf", "p1": [hw, 0.0, d], "p2": [hw, ft, d], "offset": [12.0, 0.0, 8.0]},
+        "lip_height": {"type": "linear", "part": "shelf", "p1": [hw, ft, d], "p2": [hw, ft + lh, d], "offset": [12.0, 0.0, 6.0]},
+        "lip_thickness": {"type": "linear", "part": "shelf", "p1": [hw - lt, ft + lh, d], "p2": [hw, ft + lh, d], "offset": [8.0, 10.0, 8.0]},
+        "corner_radius": {"type": "radius", "part": "shelf", "center": [hw - r_eff, r_eff, d], "edge": [hw, r_eff, d], "normal": [0.0, 0.0, 1.0], "offset": [10.0, -10.0, 6.0]},
+        "prong_inner_gap": {"type": "linear", "part": "shelf", "p1": [-cfg.prong_inner_gap / 2.0, -cfg.socket_depth, pz], "p2": [cfg.prong_inner_gap / 2.0, -cfg.socket_depth, pz], "offset": [0.0, -14.0, 0.0]},
+        "prong_flat_width": {"type": "linear", "part": "shelf", "p1": [px, -cfg.socket_depth, pz - cfg.prong_flat_width / 2.0], "p2": [px, -cfg.socket_depth, pz + cfg.prong_flat_width / 2.0], "offset": [16.0, -10.0, 0.0]},
+        "clearance": {"type": "linear", "part": "shelf", "p1": [px, -cfg.socket_depth, pz + cfg.prong_flat_width / 2.0], "p2": [px, -cfg.socket_depth, pz + in_a], "offset": [12.0, -8.0, 4.0]},
+        "socket_depth": {"type": "linear", "part": "shelf", "p1": [px, -cfg.socket_depth, pz], "p2": [px, 0.0, pz], "offset": [16.0, 0.0, -10.0]},
+        "socket_wall": {"type": "linear", "part": "shelf", "p1": [px, -cfg.socket_depth, pz + in_a], "p2": [px, -cfg.socket_depth, pz + out_a], "offset": [12.0, -8.0, 4.0]},
+        "hex_size": {"type": "linear", "part": "shelf", "p1": [0.0, ft, d * 0.68 - r_hex], "p2": [0.0, ft, d * 0.68 + r_hex], "offset": [14.0, 10.0, 0.0]},
+        "hex_rib": {"type": "linear", "part": "shelf", "p1": [0.0, ft, d * 0.5 + r_hex], "p2": [0.0, ft, d * 0.5 + pitch_z - r_hex], "offset": [14.0, 10.0, 0.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

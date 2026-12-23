@@ -376,6 +376,44 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    hw = cfg.bracket_width / 2.0
+    hh = cfg.bracket_height / 2.0
+    bd = cfg.bracket_depth
+    r_eff = min(cfg.corner_radius, min(cfg.bracket_width, cfg.bracket_height) / 2.0 - 0.5)
+
+    # Stem axis direction for local rotation (stem_tilt, 0, 0) around X
+    rad = math.radians(cfg.stem_tilt)
+    s_y = -math.sin(rad)
+    s_z = math.cos(rad)
+    y0 = cfg.y_stem
+    z0 = cfg.slot_depth
+    mid_s = cfg.stem_length * 0.45
+    tip_s = cfg.stem_length
+    collar_s = max(cfg.base_chamfer + 1.0, cfg.stem_length - cfg.collar_thickness)
+
+    stem_r = cfg.stem_diameter / 2.0
+    collar_r = cfg.collar_diameter / 2.0
+    z_top_plane = z0 + tip_s * s_z - collar_r * math.sin(rad)
+    barb_s = min(cfg.stem_length * 0.5, cfg.base_chamfer + 3.0 + cfg.barb_length * 0.25)
+
+    return {
+        "bracket_width": {"type": "linear", "part": "wall_mount", "p1": [-hw, -hh, bd], "p2": [hw, -hh, bd], "offset": [0.0, -9.0, 0.0]},
+        "bracket_height": {"type": "linear", "part": "wall_mount", "p1": [hw, -hh, bd], "p2": [hw, hh, bd], "offset": [9.0, 0.0, 0.0]},
+        "corner_radius": {"type": "radius", "part": "wall_mount", "center": [hw - r_eff, hh - r_eff, bd], "edge": [hw, hh - r_eff, bd], "normal": [0.0, 0.0, 1.0], "offset": [8.0, 8.0, 4.0]},
+        "clearance": {"type": "linear", "part": "hose_hook", "p1": [cfg.slider_width_back / 2.0, cfg.y_top - 4.0, 0.0], "p2": [cfg.slot_width_back / 2.0, cfg.y_top - 4.0, 0.0], "offset": [6.0, 5.0, 2.0]},
+        "stem_diameter": {"type": "diameter", "part": "hose_hook", "center": [0.0, y0 + mid_s * s_y, z0 + mid_s * s_z], "normal": [0.0, s_y, s_z], "radius": stem_r, "offset": [stem_r + 8.0, 0.0, 4.0]},
+        "stem_length": {"type": "linear", "part": "hose_hook", "p1": [0.0, y0, z0], "p2": [0.0, y0 + tip_s * s_y, z0 + tip_s * s_z], "offset": [max(stem_r, collar_r) + 10.0, 0.0, 0.0]},
+        "stem_tilt": {"type": "angle", "part": "hose_hook", "origin": [0.0, y0, z0], "axis": [1.0, 0.0, 0.0], "start_vec": [0.0, 0.0, 1.0], "angle_deg": cfg.stem_tilt},
+        "inner_bore": {"type": "diameter", "part": "hose_hook", "center": [0.0, y0 + tip_s * s_y, z_top_plane], "normal": [0.0, 0.0, 1.0], "radius": cfg.inner_bore / 2.0, "offset": [0.0, 8.0, 8.0]},
+        "collar_diameter": {"type": "diameter", "part": "hose_hook", "center": [0.0, y0 + collar_s * s_y, z0 + collar_s * s_z], "normal": [0.0, s_y, s_z], "radius": collar_r, "offset": [collar_r + 8.0, 0.0, 4.0]},
+        "collar_thickness": {"type": "linear", "part": "hose_hook", "p1": [collar_r, y0 + collar_s * s_y, z0 + collar_s * s_z], "p2": [collar_r, y0 + tip_s * s_y, z0 + tip_s * s_z], "offset": [9.0, 0.0, 0.0]},
+        "barb_count": {"type": "point", "part": "hose_hook", "p1": [stem_r, y0 + barb_s * s_y, z0 + barb_s * s_z], "offset": [12.0, 0.0, 6.0]},
+        "barb_height": {"type": "linear", "part": "hose_hook", "p1": [stem_r, y0 + barb_s * s_y, z0 + barb_s * s_z], "p2": [stem_r + cfg.barb_height, y0 + barb_s * s_y, z0 + barb_s * s_z], "offset": [7.0, 0.0, 6.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

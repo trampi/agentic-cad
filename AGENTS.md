@@ -169,6 +169,7 @@ All CAD geometry in every project's `model.py` follows idiomatic **BREP modeling
 5. **Parameterization (`Config` Dataclass, `@property` Derivations & Web Metadata)**:
    - Store primary dimensions as fields on `Config` and define dependent geometric values (e.g., `slot_depth`, `y_top`, `y_u_center`, `slider_width_back`, `slider_width_front`, `y_stem`, `effective_overhang_angle` in `projects/hose_hook/model.py`) as `@property` methods.
    - Annotate tunable `Config` fields with `dataclasses.field(metadata={"label": ..., "min": ..., "max": ..., "step": ..., "unit": ..., "group": ...})` (or `"choices"` / `bool`) and expose `build_web_parts(cfg)` so `scripts/build_site.py` and the static Pyodide/`OCP.wasm` customizer (`web/`) work automatically for every project.
+   - Optionally expose `build_web_dimensions(cfg)` returning a pure-Python dict mapping `Config` field names to a single representative 3D dimension callout (`linear`, `diameter`, `radius`, `angle`, or `point` in the referenced part's local coordinate frame before `assembly_offset`) for hover-slider previews in the web viewer.
    - Keep `Pillow` (`PIL`) imports lazy inside CLI/collage rendering helpers (`build_quad_collage`) so `model.py` imports cleanly inside browser Pyodide without extra image dependencies.
    - Because `dataclasses.asdict(cfg)` serializes only dataclass fields (ignoring `@property` methods), derived formulas stay centralized in `Config` without polluting `build/metrics.json`.
 
@@ -207,6 +208,10 @@ To start a new parametric CAD project:
 1. Use the **`new-project`** skill (`.agents/skills/new-project/SKILL.md`), which guides requirement gathering, copies `template/` to `projects/<project_name>/`, authors the initial `SPEC.md`, implements `model.py`, runs verification (`--fast --views quad` followed by `./generate.sh`), and hands off into the `SPEC.md`-synchronized iteration loop.
 2. Or manually copy `template/` into `projects/<project_name>/`, customize `SPEC.md`, `README.md`, and `model.py`, and run `./generate.sh`.
 
+When introducing any new project under `projects/<project_name>/`, also:
+- Record the creation date (`> **Created**: \`YYYY-MM-DD\``) near the top of `projects/<project_name>/SPEC.md` (used for default gallery sorting in the web showcase).
+- Add a concise one-line entry to the root `README.md` project list. Keep the root `README.md` lightweight (link + short summary only; keep full documentation in the project's own `README.md` and `SPEC.md`).
+
 ---
 
 ## 8. Dependency Pinning, Web WASM Customizer & CI Verification
@@ -228,5 +233,10 @@ To start a new parametric CAD project:
    ```bash
    python3 scripts/build_site.py --out _site
    python3 scripts/test_web_ui.py --site-dir _site --skip-browser  # Fast offline check across all projects
-   python3 scripts/test_web_ui.py --site-dir _site                 # Full Playwright + live WASM E2E test (run automatically in CI)
+   python3 scripts/test_web_ui.py --site-dir _site                 # Full Playwright + live WASM E2E + responsive test (run automatically in CI)
    ```
+   - `scripts/test_web_ui.py` automatically checks responsiveness across desktop (`1360×900`), tablet (`768×1024`), and mobile (`390×844`, `360×740`) viewports (horizontal overflow, non-overlapping topbar controls, visible 3D canvas, and mobile bottom-sheet transitions).
+   - For any `web/` UI change:
+     - Always verify responsiveness in Playwright across desktop, tablet, and mobile viewports (no horizontal overflow, no overlapping header/HUD controls, usable 3D viewport and controls).
+     - Visually inspect Playwright screenshots at both desktop and mobile widths (`390×844`) when changing layout, navigation, sidebars, or viewport HUDs (DOM checks alone can miss awkward wrapping or cramped spacing).
+     - Use `minmax(min(100%, ...), 1fr)` for responsive CSS grids and wrap-safe flex headers so narrow viewports (`360 px`) never clip.

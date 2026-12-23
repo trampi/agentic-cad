@@ -500,6 +500,56 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local assembly part coordinates."""
+    tw = cfg.total_width
+    hw = tw / 2.0
+    od = cfg.pocket_outer_depth
+    ph = cfg.pocket_height
+    wt = cfg.wall_thickness
+    bwt = cfg.back_wall_thickness
+    dt = cfg.divider_thickness
+    ft = cfg.floor_thickness
+    r_eff = min(cfg.corner_radius, min(tw, od) / 2.0 - 0.1)
+    s1_x0 = -hw + wt
+    s1_x1 = s1_x0 + cfg.slot1_width
+    s2_x0 = s1_x1 + dt
+    s2_x1 = s2_x0 + cfg.slot2_width
+    sy0 = bwt
+    sy1 = bwt + cfg.slot_depth
+    pz = cfg.plug_center_z
+    dv_d = cfg.dovetail_depth
+    dv_h = cfg.dovetail_height
+    dv_nw = cfg.dovetail_neck_width
+    plug_a = cfg.plug_apothem
+    half_pitch = cfg.double_insert_pitch / 2.0
+
+    return {
+        "ruler1_width": {"type": "linear", "part": "ruler_pocket", "p1": [s1_x0, cfg.slot_center_y, ph], "p2": [s1_x0 + cfg.ruler1_width, cfg.slot_center_y, ph], "offset": [0.0, 0.0, 7.0]},
+        "ruler1_depth": {"type": "linear", "part": "ruler_pocket", "p1": [cfg.slot1_center_x, sy0, ph], "p2": [cfg.slot1_center_x, sy0 + cfg.ruler1_depth, ph], "offset": [0.0, 0.0, 12.0]},
+        "ruler2_width": {"type": "linear", "part": "ruler_pocket", "p1": [s2_x0, cfg.slot_center_y, ph], "p2": [s2_x0 + cfg.ruler2_width, cfg.slot_center_y, ph], "offset": [0.0, 0.0, 7.0]},
+        "ruler2_depth": {"type": "linear", "part": "ruler_pocket", "p1": [cfg.slot2_center_x, sy0, ph], "p2": [cfg.slot2_center_x, sy0 + cfg.ruler2_depth, ph], "offset": [0.0, 0.0, 12.0]},
+        "pocket_clearance": {"type": "linear", "part": "ruler_pocket", "p1": [s1_x0 + cfg.ruler1_width, cfg.slot_center_y, ph], "p2": [s1_x1, cfg.slot_center_y, ph], "offset": [0.0, 7.0, 6.0]},
+        "pocket_height": {"type": "linear", "part": "ruler_pocket", "p1": [hw, od, 0.0], "p2": [hw, od, ph], "offset": [10.0, 0.0, 0.0]},
+        "wall_thickness": {"type": "linear", "part": "ruler_pocket", "p1": [s2_x1, cfg.slot_center_y, ph], "p2": [hw, cfg.slot_center_y, ph], "offset": [8.0, 0.0, 6.0]},
+        "back_wall_thickness": {"type": "linear", "part": "ruler_pocket", "p1": [hw, 0.0, ph], "p2": [hw, bwt, ph], "offset": [8.0, 0.0, 6.0]},
+        "divider_thickness": {"type": "linear", "part": "ruler_pocket", "p1": [s1_x1, cfg.slot_center_y, ph], "p2": [s2_x0, cfg.slot_center_y, ph], "offset": [0.0, 9.0, 6.0]},
+        "floor_thickness": {"type": "linear", "part": "ruler_pocket", "p1": [hw, od / 2.0, 0.0], "p2": [hw, od / 2.0, ft], "offset": [10.0, 0.0, 0.0]},
+        "corner_radius": {"type": "radius", "part": "ruler_pocket", "center": [hw - r_eff, od - r_eff, ph], "edge": [hw, od - r_eff, ph], "normal": [0.0, 0.0, 1.0], "offset": [7.0, 7.0, 4.0]},
+        "dovetail_neck_width": {"type": "linear", "part": "ruler_pocket", "p1": [-dv_nw / 2.0, 0.0, pz], "p2": [dv_nw / 2.0, 0.0, pz], "offset": [0.0, -10.0, 0.0]},
+        "dovetail_depth": {"type": "linear", "part": "ruler_pocket", "p1": [dv_nw / 2.0, 0.0, pz], "p2": [dv_nw / 2.0, dv_d, pz], "offset": [10.0, 0.0, 0.0]},
+        "dovetail_height": {"type": "linear", "part": "ruler_pocket", "p1": [cfg.dovetail_base_width / 2.0, 0.0, pz - dv_h / 2.0], "p2": [cfg.dovetail_base_width / 2.0, 0.0, pz + dv_h / 2.0], "offset": [10.0, -6.0, 0.0]},
+        "dovetail_clearance": {"type": "linear", "part": "ruler_pocket", "p1": [dv_nw / 2.0, 0.0, pz - dv_h / 2.0], "p2": [dv_nw / 2.0 + cfg.dovetail_clearance, 0.0, pz - dv_h / 2.0], "offset": [7.0, -7.0, 0.0]},
+        "hsw_cell_size": {"type": "linear", "part": "hsw_plug", "p1": [-cfg.hsw_cell_size / 2.0, -cfg.plug_depth, pz], "p2": [cfg.hsw_cell_size / 2.0, -cfg.plug_depth, pz], "offset": [0.0, -10.0, 0.0]},
+        "plug_clearance": {"type": "linear", "part": "hsw_plug", "p1": [plug_a, -cfg.plug_depth / 2.0, pz], "p2": [cfg.hsw_cell_size / 2.0, -cfg.plug_depth / 2.0, pz], "offset": [8.0, -6.0, 4.0]},
+        "plug_depth": {"type": "linear", "part": "hsw_plug", "p1": [plug_a, -cfg.plug_depth, pz], "p2": [plug_a, 0.0, pz], "offset": [10.0, 0.0, 0.0]},
+        "plug_snap_protrusion": {"type": "linear", "part": "hsw_plug", "p1": [plug_a, -cfg.plug_depth + 1.8, pz], "p2": [cfg.plug_snap_peak_apothem, -cfg.plug_depth + 1.8, pz], "offset": [8.0, -5.0, 5.0]},
+        "plug_center_z": {"type": "linear", "part": "ruler_pocket", "p1": [0.0, 0.0, 0.0], "p2": [0.0, 0.0, pz], "offset": [-hw - 8.0, -6.0, 0.0]},
+        "double_insert_pitch": {"type": "linear", "part": "hsw_double_insert", "p1": [0.0, -half_pitch, cfg.double_insert_flange_thickness + cfg.plug_depth], "p2": [0.0, half_pitch, cfg.double_insert_flange_thickness + cfg.plug_depth], "offset": [14.0, 0.0, 4.0]},
+        "double_insert_flange_thickness": {"type": "linear", "part": "hsw_double_insert", "p1": [11.25, -half_pitch, 0.0], "p2": [11.25, -half_pitch, cfg.double_insert_flange_thickness], "offset": [8.0, 0.0, 0.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

@@ -1,6 +1,6 @@
 # Project Specification: Vertical 3.5"/2.5" SSD Cradle + Pi 3B & Breadboard Tray (`ssd_cradle`)
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-12-09` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

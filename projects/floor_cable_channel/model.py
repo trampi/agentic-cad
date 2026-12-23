@@ -423,6 +423,48 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    L = cfg.segment_length
+    hw = cfg.total_width / 2.0
+    gw = cfg.groove_width / 2.0
+    gh = cfg.groove_height
+    h = cfg.height
+    e = cfg.edge_height
+    s = cfg.shoulder_y
+    xm = L / 2.0
+    Lc = cfg.cap_length
+    cr = min(cfg.cap_corner_radius, hw - 0.1)
+    tip_r = cfg.tab_fillet_radius
+
+    return {
+        "cable_width": {"type": "linear", "part": "segment", "p1": [0.0, -cfg.cable_width / 2.0, 0.0], "p2": [0.0, cfg.cable_width / 2.0, 0.0], "offset": [-10.0, 0.0, 0.0]},
+        "cable_height": {"type": "linear", "part": "segment", "p1": [0.0, gw, 0.0], "p2": [0.0, gw, cfg.cable_height], "offset": [-8.0, 0.0, 0.0]},
+        "groove_clearance_w": {"type": "linear", "part": "segment", "p1": [0.0, cfg.cable_width / 2.0, 0.0], "p2": [0.0, gw, 0.0], "offset": [-6.0, 6.0, 2.0]},
+        "groove_clearance_h": {"type": "linear", "part": "segment", "p1": [0.0, -gw, cfg.cable_height], "p2": [0.0, -gw, gh], "offset": [-6.0, -6.0, 2.0]},
+        "roof_thickness": {"type": "linear", "part": "segment", "p1": [xm, 0.0, gh], "p2": [xm, 0.0, h], "offset": [0.0, 12.0, 4.0]},
+        "shoulder_width": {"type": "linear", "part": "segment", "p1": [xm, gw, h], "p2": [xm, s, h], "offset": [0.0, 0.0, 6.0]},
+        "total_width": {"type": "linear", "part": "segment", "p1": [xm, -hw, h], "p2": [xm, hw, h], "offset": [0.0, 0.0, 10.0]},
+        "edge_height": {"type": "linear", "part": "segment", "p1": [xm, hw, 0.0], "p2": [xm, hw, e], "offset": [0.0, 8.0, 3.0]},
+        "crest_radius": {"type": "radius", "part": "segment", "center": [xm, s - cfg.crest_radius * 0.2, h - cfg.crest_radius * 0.2], "edge": [xm, s, h], "normal": [1.0, 0.0, 0.0], "offset": [0.0, 6.0, 6.0]},
+        "edge_radius": {"type": "radius", "part": "segment", "center": [xm, hw - cfg.edge_radius, e - cfg.edge_radius * 0.2], "edge": [xm, hw, e], "normal": [1.0, 0.0, 0.0], "offset": [0.0, 8.0, 4.0]},
+        "segment_length": {"type": "linear", "part": "segment", "p1": [0.0, hw, 0.0], "p2": [L, hw, 0.0], "offset": [0.0, 14.0, 0.0]},
+        "segment_count": {"type": "point", "part": "segment", "p1": [xm, 0.0, h], "offset": [0.0, 0.0, 12.0]},
+        "cap_length": {"type": "linear", "part": "end_cap_male", "p1": [-Lc, -hw, 0.0], "p2": [0.0, -hw, 0.0], "offset": [0.0, -12.0, 0.0]},
+        "cap_taper_length": {"type": "linear", "part": "end_cap_male", "p1": [-Lc, -hw, h], "p2": [-cfg.cap_full_length, -hw, h], "offset": [0.0, -8.0, 5.0]},
+        "cap_corner_radius": {"type": "radius", "part": "end_cap_male", "center": [-Lc + cr, hw - cr, e], "edge": [-Lc, hw - cr, e], "normal": [0.0, 0.0, 1.0], "offset": [-8.0, 8.0, 4.0]},
+        "tab_neck_width": {"type": "linear", "part": "segment", "p1": [L, -cfg.tab_neck_width / 2.0, h], "p2": [L, cfg.tab_neck_width / 2.0, h], "offset": [-8.0, 0.0, 6.0]},
+        "tab_head_width": {"type": "linear", "part": "segment", "p1": [L + cfg.tab_reach, -cfg.tab_head_width / 2.0, h], "p2": [L + cfg.tab_reach, cfg.tab_head_width / 2.0, h], "offset": [8.0, 0.0, 6.0]},
+        "tab_reach": {"type": "linear", "part": "segment", "p1": [L, 0.0, h], "p2": [L + cfg.tab_reach, 0.0, h], "offset": [0.0, -16.0, 5.0]},
+        "tab_fillet_radius": {"type": "radius", "part": "segment", "center": [L + cfg.tab_reach - tip_r, cfg.tab_head_width / 2.0 - tip_r, h], "edge": [L + cfg.tab_reach, cfg.tab_head_width / 2.0 - tip_r, h], "normal": [0.0, 0.0, 1.0], "offset": [6.0, 8.0, 4.0]},
+        "tab_clearance": {"type": "linear", "part": "segment", "p1": [cfg.tab_reach, cfg.tab_head_width / 2.0, h], "p2": [cfg.socket_reach, cfg.tab_head_width / 2.0, h], "offset": [0.0, 8.0, 5.0]},
+        "rib_count": {"type": "point", "part": "end_cap_male", "p1": [-cfg.socket_reach - 10.0, gw, gh / 2.0], "offset": [0.0, 12.0, 8.0]},
+        "segment_rib_count": {"type": "point", "part": "segment", "p1": [xm, gw, gh / 2.0], "offset": [0.0, 12.0, 8.0]},
+        "rib_depth": {"type": "linear", "part": "segment", "p1": [xm, gw - cfg.rib_depth, gh / 2.0], "p2": [xm, gw, gh / 2.0], "offset": [0.0, 8.0, 6.0]},
+        "rib_length": {"type": "linear", "part": "segment", "p1": [L / 3.0 - cfg.rib_length / 2.0, gw, gh / 2.0], "p2": [L / 3.0 + cfg.rib_length / 2.0, gw, gh / 2.0], "offset": [0.0, 8.0, 6.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================
