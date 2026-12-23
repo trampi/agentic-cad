@@ -213,7 +213,7 @@ To start a new parametric CAD project:
 
 1. **Single-Source Dependency Pins**:
    - Install local Python dependencies with `pip install -r requirements.txt` (Python 3.11–3.14). Do **not** run unpinned `pip install build123d`.
-   - Keep `build123d` pinned to `0.13.0` (paired with `cadquery-ocp-novtk>=8.0.1.1,<8.0.2`, matching desktop `8.0.1.1.0` and Pyodide `cadquery-ocp-novtk-OCP.wasm` `8.0.1.1.post*`). Do **not** bump to `build123d 0.15+` (`nanocct`) until a compatible Emscripten/Pyodide wheel exists — mixing `nanocct` and `cadquery-ocp-novtk-OCP.wasm` collides in WASM.
+   - Keep `build123d` pinned to `0.15.0` paired with `nanocct==8.0.2.2`, which publishes official PyPI wheels for both desktop platforms and Pyodide (`cp312-abi3-pyemscripten_2026_0_wasm32`). Do **not** mix `nanocct` with legacy `cadquery-ocp*` packages in WASM.
    - CI extends `requirements.txt` via `requirements-ci.txt` (pinning `playwright`). `scripts/build_site.py` stamps those exact specs from `requirements.txt` into `_site/cad-worker.js` and `_site/manifest.json` (`runtime_deps`).
    - `DEFAULT_PYODIDE_VERSION` lives solely in `web/runtime-config.js` — both `web/app.js` and `web/cad-worker.js` import it (do not duplicate the version string).
 

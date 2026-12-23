@@ -9,7 +9,7 @@ A generalized multi-project CAD workspace engineered for **Agentic Coding**, **s
 ## Prerequisites
 
 - Python 3.11–3.14
-- Pinned CAD & site dependencies in [`requirements.txt`](requirements.txt) (`build123d==0.13.0`, `cadquery-ocp-novtk>=8.0.1.1,<8.0.2`, `anytree==2.13.0`, `typing_extensions==4.16.0`, `pillow==13.0.0`) — shared across local, CI, and the browser Pyodide worker
+- Pinned CAD & site dependencies in [`requirements.txt`](requirements.txt) (`build123d==0.15.0`, `nanocct==8.0.2.2`, `anytree==2.13.0`, `typing_extensions==4.16.0`, `pillow==13.0.0`) — shared across local, CI, and the browser Pyodide worker
 - `openscad` (optional, used strictly as a headless renderer for multi-view preview PNGs)
 
 ```bash

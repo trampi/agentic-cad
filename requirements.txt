@@ -1,13 +1,8 @@
 # Single source of truth for CAD & static-site dependencies (local, CI, and web WASM).
-# Keep build123d on 0.13.0 until a matching Emscripten/Pyodide wheel exists for
-# the nanocct backend introduced in build123d 0.15+.
-#
-# Note on cadquery-ocp-novtk:
-# - Desktop/CI installs `cadquery-ocp-novtk` (e.g. 8.0.1.1.0).
-# - Pyodide installs `cadquery-ocp-novtk-OCP.wasm` (uses 8.0.1.1.post* timestamps).
-#   The `<8.0.2,>=8.0.1.1` range matches both exact ABI builds.
-build123d==0.13.0
-cadquery-ocp-novtk>=8.0.1.1,<8.0.2
+# build123d 0.15+ uses the nanocct backend, which publishes official PyPI wheels
+# for both desktop platforms and Pyodide (cp312-abi3-pyemscripten_2026_0_wasm32).
+build123d==0.15.0
+nanocct==8.0.2.2
 anytree==2.13.0
 typing_extensions==4.16.0
 pillow==13.0.0

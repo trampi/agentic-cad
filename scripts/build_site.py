@@ -693,22 +693,19 @@ def load_pinned_runtime_deps(requirements_path: Path | None = None) -> Dict[str,
         spec = m.group(2).strip()
         parsed[pkg] = spec
 
-    required = ("build123d", "cadquery_ocp_novtk", "anytree", "typing_extensions")
+    required = ("build123d", "nanocct", "anytree", "typing_extensions")
     missing = [pkg for pkg in required if pkg not in parsed]
     if missing:
         raise ValueError(f"Missing required pinned package(s) in {req_path}: {', '.join(missing)}")
 
-    ocp_constraint = parsed["cadquery_ocp_novtk"]
     build123d_spec = f"build123d{parsed['build123d']}"
-    ocp_wasm_spec = f"cadquery-ocp-novtk-OCP.wasm{ocp_constraint}"
-    ocp_index_spec = f"cadquery-ocp-novtk{ocp_constraint}"
+    nanocct_spec = f"nanocct{parsed['nanocct']}"
     anytree_spec = f"anytree{parsed['anytree']}"
     typing_extensions_spec = f"typing_extensions{parsed['typing_extensions']}"
 
     return {
         "build123d": build123d_spec,
-        "ocp_pypi": ocp_wasm_spec,
-        "ocp_index_candidates": [ocp_wasm_spec, ocp_index_spec],
+        "nanocct": nanocct_spec,
         "anytree": anytree_spec,
         "typing_extensions": typing_extensions_spec,
     }
@@ -721,8 +718,7 @@ def stamp_worker_runtime_deps(worker_path: Path, runtime_deps: Dict[str, Any]) -
 
     replacements = {
         "BUILD123D_SPEC": json.dumps(runtime_deps["build123d"]),
-        "OCP_PYPI_SPEC": json.dumps(runtime_deps["ocp_pypi"]),
-        "OCP_INDEX_CANDIDATES": json.dumps(runtime_deps["ocp_index_candidates"]),
+        "NANOCCT_SPEC": json.dumps(runtime_deps["nanocct"]),
         "ANYTREE_SPEC": json.dumps(runtime_deps["anytree"]),
         "TYPING_EXTENSIONS_SPEC": json.dumps(runtime_deps["typing_extensions"]),
     }

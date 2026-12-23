@@ -104,8 +104,7 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
         src = worker_path.read_text(encoding="utf-8")
         expected_consts = {
             "BUILD123D_SPEC": expected["build123d"],
-            "OCP_PYPI_SPEC": expected["ocp_pypi"],
-            "OCP_INDEX_CANDIDATES": expected["ocp_index_candidates"],
+            "NANOCCT_SPEC": expected["nanocct"],
             "ANYTREE_SPEC": expected["anytree"],
             "TYPING_EXTENSIONS_SPEC": expected["typing_extensions"],
         }
@@ -121,6 +120,7 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
 
     for key, dist_name in (
         ("build123d", "build123d"),
+        ("nanocct", "nanocct"),
         ("anytree", "anytree"),
         ("typing_extensions", "typing_extensions"),
     ):

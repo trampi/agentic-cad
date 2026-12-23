@@ -10,17 +10,15 @@ let kernelMeta = null;
 let fatalErrorOccurred = false;
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
-const WASM_CACHE_SCHEMA = "v3";
+const WASM_CACHE_SCHEMA = "v4";
 
 // Pinned defaults matching root requirements.txt (stamped automatically into
 // _site/cad-worker.js by scripts/build_site.py).
-const BUILD123D_SPEC = "build123d==0.13.0";
-const OCP_PYPI_SPEC = "cadquery-ocp-novtk-OCP.wasm>=8.0.1.1,<8.0.2";
-const OCP_INDEX_CANDIDATES = ["cadquery-ocp-novtk-OCP.wasm>=8.0.1.1,<8.0.2", "cadquery-ocp-novtk>=8.0.1.1,<8.0.2"];
+const BUILD123D_SPEC = "build123d==0.15.0";
+const NANOCCT_SPEC = "nanocct==8.0.2.2";
 const ANYTREE_SPEC = "anytree==2.13.0";
 const TYPING_EXTENSIONS_SPEC = "typing_extensions==4.16.0";
 const BLOCKED_AUTO_INSTALL_PACKAGES = new Set([
-  "nanocct",
   "OCP",
   "cadquery_ocp",
   "cadquery_ocp_novtk",
@@ -347,7 +345,7 @@ function installGlobalFetchCache() {
 
 installGlobalFetchCache();
 
-async function hasCachedOcpWheel() {
+async function hasCachedKernelWheel() {
   const cache = await openWasmCache();
   if (!cache) return false;
   try {
@@ -355,9 +353,9 @@ async function hasCachedOcpWheel() {
     return keys.some((req) => {
       try {
         const p = new URL(req.url).pathname;
-        return req.url.includes("cadquery_ocp_novtk") && isWheelPathname(p);
+        return req.url.includes("nanocct") && isWheelPathname(p);
       } catch (_) {
-        return req.url.includes("cadquery_ocp_novtk") && req.url.endsWith(".whl");
+        return req.url.includes("nanocct") && req.url.endsWith(".whl");
       }
     });
   } catch (_) {
@@ -492,8 +490,7 @@ def collect_runtime_versions():
     versions = {"python": sys.version.split()[0]}
     for dist_name in (
         "build123d",
-        "cadquery-ocp-novtk-OCP.wasm",
-        "cadquery-ocp-novtk",
+        "nanocct",
         "numpy",
         "anytree",
         "typing_extensions",
@@ -535,16 +532,16 @@ def _coerce_cfg(cfg_cls, params):
 def _fast_tessellate(shape, tolerance=0.2, angular_tolerance=0.3):
     """Mesh and pack a build123d Shape directly into float32/uint32 arrays.
 
-    Avoids build123d.Shape.tessellate()'s per-vertex Vector() allocations,
-    unconditional .Transformed() calls, and 3x t.Value() calls per triangle,
-    which are very expensive across the Pyodide/OCP.wasm boundary.
+    Uses nanocct's zero-copy NumPy buffer views on Poly_Triangulation to avoid
+    per-vertex and per-triangle Python loops across the Pyodide/WASM boundary.
     Returns (pos_bytes, idx_bytes, vert_count, tri_count, mesh_ms, pack_ms).
     """
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.BRepTools import BRepTools
-    from OCP.TopAbs import TopAbs_REVERSED
-    from OCP.TopLoc import TopLoc_Location
+    import numpy as np
+    from nanocct.BRep import BRep_Tool
+    from nanocct.BRepMesh import BRepMesh_IncrementalMesh
+    from nanocct.BRepTools import BRepTools
+    from nanocct.TopAbs import TopAbs_REVERSED
+    from nanocct.TopLoc import TopLoc_Location
 
     tol = float(tolerance)
     ang_tol = float(angular_tolerance)
@@ -556,8 +553,8 @@ def _fast_tessellate(shape, tolerance=0.2, angular_tolerance=0.3):
     mesh_ms = (time.perf_counter() - t_mesh0) * 1000.0
 
     t_pack0 = time.perf_counter()
-    pos = array.array("f")
-    idx = array.array("I")
+    pos_chunks = []
+    idx_chunks = []
     offset = 0
     loc = TopLoc_Location()
 
@@ -572,30 +569,35 @@ def _fast_tessellate(shape, tolerance=0.2, angular_tolerance=0.3):
         nb_tris = poly.NbTriangles()
         if nb_nodes <= 0 or nb_tris <= 0:
             continue
-        if loc.IsIdentity():
-            for i in range(1, nb_nodes + 1):
-                p = poly.Node(i)
-                pos.extend((p.X(), p.Y(), p.Z()))
-        else:
+
+        nodes = np.asarray(poly.InternalNodes(), dtype=np.float64)
+        if not loc.IsIdentity():
             trsf = loc.Transformation()
-            for i in range(1, nb_nodes + 1):
-                p = poly.Node(i).Transformed(trsf)
-                pos.extend((p.X(), p.Y(), p.Z()))
-        base = offset - 1
+            mat = np.array([
+                [trsf.Value(1, 1), trsf.Value(1, 2), trsf.Value(1, 3)],
+                [trsf.Value(2, 1), trsf.Value(2, 2), trsf.Value(2, 3)],
+                [trsf.Value(3, 1), trsf.Value(3, 2), trsf.Value(3, 3)],
+            ], dtype=np.float64)
+            tvec = np.array([trsf.Value(1, 4), trsf.Value(2, 4), trsf.Value(3, 4)], dtype=np.float64)
+            nodes = nodes @ mat.T + tvec
+        pos_chunks.append(np.ascontiguousarray(nodes, dtype=np.float32))
+
+        tris = np.asarray(poly.InternalTriangles(), dtype=np.int64)
         if fw.Orientation() == TopAbs_REVERSED:
-            for i in range(1, nb_tris + 1):
-                a, b, c = poly.Triangle(i).Get()
-                idx.extend((a + base, c + base, b + base))
-        else:
-            for i in range(1, nb_tris + 1):
-                a, b, c = poly.Triangle(i).Get()
-                idx.extend((a + base, b + base, c + base))
+            tris = tris[:, (0, 2, 1)]
+        idx_chunks.append(np.ascontiguousarray(tris + (offset - 1), dtype=np.uint32))
         offset += nb_nodes
 
-    pos_bytes = bytes(memoryview(pos).cast("B"))
-    idx_bytes = bytes(memoryview(idx).cast("B"))
+    if not pos_chunks:
+        pack_ms = (time.perf_counter() - t_pack0) * 1000.0
+        return b"", b"", 0, 0, mesh_ms, pack_ms
+
+    pos_arr = pos_chunks[0] if len(pos_chunks) == 1 else np.concatenate(pos_chunks, axis=0)
+    idx_arr = idx_chunks[0] if len(idx_chunks) == 1 else np.concatenate(idx_chunks, axis=0)
+    pos_bytes = pos_arr.tobytes()
+    idx_bytes = idx_arr.tobytes()
     pack_ms = (time.perf_counter() - t_pack0) * 1000.0
-    return pos_bytes, idx_bytes, offset, len(idx) // 3, mesh_ms, pack_ms
+    return pos_bytes, idx_bytes, offset, int(idx_arr.shape[0]), mesh_ms, pack_ms
 
 def build_model_payload(params_json, tolerance=0.2, angular_tolerance=0.3):
     global _LAST_PARTS, _LAST_CFG
@@ -781,9 +783,9 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       resetCacheStats();
       await openWasmCache();
 
-      const cachedOcp = await hasCachedOcpWheel();
+      const cachedKernel = await hasCachedKernelWheel();
       const baseUrl = `https://cdn.jsdelivr.net/pyodide/${pyodideVersion}/full/`;
-      workerLog("info", "init:pyodide", `Starting Pyodide ${pyodideVersion} (cachedOcp=${cachedOcp})`, {
+      workerLog("info", "init:pyodide", `Starting Pyodide ${pyodideVersion} (cachedKernel=${cachedKernel})`, {
         baseUrl,
         cacheBucket: activeCacheName,
         cacheAvailable: cacheStats.available,
@@ -792,7 +794,7 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       setPhase("init:pyodide");
       emitStatus(
         "busy",
-        cachedOcp
+        cachedKernel
           ? `Loading cached Pyodide (${pyodideVersion})…`
           : `Loading Pyodide (${pyodideVersion})…`
       );
@@ -814,17 +816,17 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       installStubsFn(extraDeps);
       installStubsFn.destroy();
 
-      setPhase("init:ocp-build123d");
+      setPhase("init:nanocct-build123d");
       emitStatus(
         "busy",
-        cachedOcp
-          ? "Loading cached OCP.wasm & build123d…"
-          : "Downloading OCP.wasm & build123d (~25 MB, cached once)…"
+        cachedKernel
+          ? "Loading cached nanocct & build123d…"
+          : "Downloading nanocct & build123d (~29 MB, cached once)…"
       );
 
       const purePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
       const blockedList = Array.from(BLOCKED_AUTO_INSTALL_PACKAGES);
-      const tOcp0 = performance.now();
+      const tKernel0 = performance.now();
 
       await pyodide.runPythonAsync(`
 import importlib
@@ -832,49 +834,23 @@ import importlib.metadata
 import sys
 import micropip
 
-async def _install_with_custom_index(pkg_spec, index_urls):
+async def _install_nanocct():
+    spec = ${JSON.stringify(NANOCCT_SPEC)}
     try:
-        await micropip.install(pkg_spec, deps=False, index_urls=index_urls)
-        return
-    except TypeError:
-        pass
-    micropip.set_index_urls(index_urls)
-    try:
-        await micropip.install(pkg_spec, deps=False)
-    finally:
-        micropip.set_index_urls("PYPI")
-
-async def _install_ocp_wasm():
-    attempts = []
-    pypi_spec = ${JSON.stringify(OCP_PYPI_SPEC)}
-    try:
-        await micropip.install(pypi_spec, deps=False)
-        return f"pypi:{pypi_spec}"
+        await micropip.install(spec, deps=False)
+        return f"pypi:{spec}"
     except Exception as exc:
-        attempts.append(f"PyPI {pypi_spec}: {exc}")
-
-    ocp_indexes = [
-        "https://yeicor.github.io/OCP.wasm/",
-        "https://pypi.org/simple/",
-    ]
-    for candidate in ${JSON.stringify(OCP_INDEX_CANDIDATES)}:
         try:
-            await _install_with_custom_index(candidate, ocp_indexes)
-            return f"ocp-index:{candidate}"
-        except Exception as exc:
-            attempts.append(f"OCP.wasm index {candidate}: {exc}")
+            from packaging.tags import sys_tags
+            tags = ", ".join(str(t) for t in list(sys_tags())[:6])
+        except Exception:
+            tags = "unknown"
+        raise RuntimeError(
+            "Unable to install a compatible WebAssembly nanocct wheel for this Pyodide runtime "
+            f"[{tags}] (spec={spec}): {exc}"
+        ) from exc
 
-    try:
-        from packaging.tags import sys_tags
-        tags = ", ".join(str(t) for t in list(sys_tags())[:6])
-    except Exception:
-        tags = "unknown"
-    raise RuntimeError(
-        "Unable to install a compatible WebAssembly OCP wheel for this Pyodide runtime "
-        f"[{tags}]. Attempts: {' | '.join(attempts)}"
-    )
-
-_ocp_source = await _install_ocp_wasm()
+_kernel_source = await _install_nanocct()
 await micropip.install(${JSON.stringify(purePkgs)}, deps=False)
 
 # Ensure typing_extensions matches the pinned requirement (Pyodide may pre-bundle an older copy)
@@ -915,7 +891,7 @@ for _ in range(6):
         if not missing or missing in _blocked:
             raise RuntimeError(
                 f"build123d failed to import required module '{missing or exc.name}'. "
-                f"OCP source was '{_ocp_source}'. Refusing to load conflicting native package."
+                f"Kernel source was '{_kernel_source}'. Refusing to load conflicting native package."
             ) from exc
         await micropip.install(missing, deps=False)
         importlib.invalidate_caches()
@@ -923,8 +899,8 @@ for _ in range(6):
 
       workerLog(
         "info",
-        "init:ocp-build123d",
-        `Installed OCP.wasm & build123d in ${Math.round(performance.now() - tOcp0)} ms`,
+        "init:nanocct-build123d",
+        `Installed nanocct & build123d in ${Math.round(performance.now() - tKernel0)} ms`,
         { ...cacheStats }
       );
 
