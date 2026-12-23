@@ -11,7 +11,7 @@ let fatalErrorOccurred = false;
 let stepAddonLoaded = false;
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
-const WASM_CACHE_SCHEMA = "v5";
+const WASM_CACHE_SCHEMA = "v6";
 
 // Pinned defaults matching root requirements.txt (stamped automatically into
 // _site/cad-worker.js by scripts/build_site.py).
@@ -19,8 +19,10 @@ const BUILD123D_SPEC = "build123d==0.15.0";
 const NANOCCT_SPEC = "nanocct==8.0.2.2";
 const NANOCCT_CORE_WHEEL_URL = "";
 const NANOCCT_STEP_WHEEL_URL = "";
+const PURE_PY_BUNDLE_URL = "";
 const ANYTREE_SPEC = "anytree==2.13.0";
 const TYPING_EXTENSIONS_SPEC = "typing_extensions==4.16.0";
+const inMemoryWheels = new Map();
 const BLOCKED_AUTO_INSTALL_PACKAGES = new Set([
   "OCP",
   "cadquery_ocp",
@@ -148,7 +150,8 @@ function resolveRequestUrl(resource) {
 }
 
 function isWheelPathname(pathname) {
-  return pathname.toLowerCase().endsWith(".whl");
+  const lower = pathname.toLowerCase();
+  return lower.endsWith(".whl") || lower.endsWith(".whl.xz") || lower.endsWith(".tar.xz");
 }
 
 function classifyCachePolicy(reqUrl) {
@@ -182,7 +185,9 @@ function wheelPackageStem(urlStr) {
     const pathname = new URL(urlStr).pathname;
     const fname = pathname.slice(pathname.lastIndexOf("/") + 1);
     const m = /^([A-Za-z0-9_.]+)-\d/.exec(fname);
-    return m ? `${m[1]}-` : null;
+    if (m) return `${m[1]}-`;
+    if (fname.toLowerCase().endsWith(".tar.xz")) return fname;
+    return null;
   } catch (_) {
     return null;
   }
@@ -201,7 +206,7 @@ async function pruneOlderWheelVersions(cache, currentWheelUrl) {
             const p = new URL(req.url).pathname;
             if (!isWheelPathname(p)) return false;
             const fname = p.slice(p.lastIndexOf("/") + 1);
-            return fname.startsWith(stem);
+            return fname === stem || fname.startsWith(stem);
           } catch (_) {
             return false;
           }
@@ -273,7 +278,7 @@ async function putCacheWithQuotaRetry(cache, cacheUrl, response) {
 }
 
 function installGlobalFetchCache() {
-  if (typeof self.fetch !== "function" || typeof self.caches === "undefined") return;
+  if (typeof self.fetch !== "function") return;
   const rawFetch = self.fetch.bind(self);
 
   self.fetch = async function cachedFetch(resource, init) {
@@ -288,7 +293,19 @@ function installGlobalFetchCache() {
       (typeof resource !== "string" && !(resource instanceof URL) && resource?.headers?.has("Range"))
     );
 
-    if (!reqUrl || method !== "GET" || hasRange) {
+    if (reqUrl && method === "GET" && !hasRange && inMemoryWheels.has(reqUrl)) {
+      const bytes = inMemoryWheels.get(reqUrl);
+      inMemoryWheels.delete(reqUrl);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": String(bytes.byteLength),
+        },
+      });
+    }
+
+    if (typeof self.caches === "undefined" || !reqUrl || method !== "GET" || hasRange) {
       return rawFetch(resource, init);
     }
 
@@ -359,7 +376,7 @@ async function hasCachedKernelWheel() {
         const p = new URL(req.url).pathname;
         return req.url.includes("nanocct") && isWheelPathname(p);
       } catch (_) {
-        return req.url.includes("nanocct") && req.url.endsWith(".whl");
+        return req.url.includes("nanocct") && (req.url.endsWith(".whl") || req.url.endsWith(".whl.xz"));
       }
     });
   } catch (_) {
@@ -478,6 +495,37 @@ class _NanocctMissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return m
     def exec_module(self, module):
         pass
+
+def _js_buf_to_bytes(buf):
+    if isinstance(buf, (bytes, bytearray, memoryview)):
+        return bytes(buf)
+    if hasattr(buf, "to_bytes"):
+        return buf.to_bytes()
+    if hasattr(buf, "to_py"):
+        return bytes(buf.to_py())
+    return bytes(buf)
+
+def decompress_xz_bytes(xz_buf):
+    import lzma
+    return lzma.decompress(_js_buf_to_bytes(xz_buf))
+
+def install_pure_py_tar_xz(tar_xz_buf, target_dir=None):
+    import io
+    import lzma
+    import sysconfig
+    import tarfile
+
+    raw = lzma.decompress(_js_buf_to_bytes(tar_xz_buf))
+    dest = Path(target_dir) if target_dir else Path(sysconfig.get_path("purelib"))
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tf:
+        try:
+            tf.extractall(path=dest, filter="data")
+        except TypeError:
+            tf.extractall(path=dest)
+    if target_dir is None:
+        sys.modules.pop("typing_extensions", None)
+        importlib.invalidate_caches()
 
 def install_stubs(extra_deps):
     roots = DEFAULT_STUB_ROOTS - set(extra_deps or [])
@@ -840,7 +888,91 @@ function isFatalPyodideError(err) {
 
 function isCorruptArchiveError(err) {
   const text = `${err?.message || ""}\n${err?.stack || ""}`;
-  return /BadZipFile|not a zip file|EOFError|truncated|zlib\.error|corrupt/i.test(text);
+  return /BadZipFile|not a zip file|EOFError|truncated|zlib\.error|LZMAError|ReadError|TarError|corrupt/i.test(text);
+}
+
+function prefetchArchiveBytes(href) {
+  if (!href) return null;
+  return fetch(href)
+    .then(async (resp) => {
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch ${href} (${resp.status})`);
+      }
+      return new Uint8Array(await resp.arrayBuffer());
+    })
+    .catch((err) => ({ __prefetchErr: err }));
+}
+
+async function unwrapPrefetchedBytes(href, prefetchedPromise = null) {
+  if (prefetchedPromise) {
+    const res = await prefetchedPromise;
+    if (res && res.__prefetchErr) throw res.__prefetchErr;
+    return res;
+  }
+  const resp = await fetch(href);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch ${href} (${resp.status})`);
+  }
+  return new Uint8Array(await resp.arrayBuffer());
+}
+
+async function ensureLzmaLoaded() {
+  const hasLzma = pyodide.runPython(`
+try:
+    import lzma as _lzma_probe
+    _lzma_ok = True
+except ImportError:
+    _lzma_ok = False
+_lzma_ok
+`);
+  if (!hasLzma) {
+    await pyodide.loadPackage("lzma");
+  }
+}
+
+async function installWheelArchive(archiveHref, prefetchedPromise = null) {
+  let rawBytes = await unwrapPrefetchedBytes(archiveHref, prefetchedPromise);
+  const parsed = new URL(archiveHref, self.location.href);
+  let whlBytes;
+  let virtualWhlHref;
+
+  if (parsed.pathname.toLowerCase().endsWith(".whl.xz")) {
+    await ensureLzmaLoaded();
+    const decompFn = pyodide.globals.get("decompress_xz_bytes");
+    try {
+      whlBytes = takeAlignedBytes(decompFn(rawBytes));
+    } finally {
+      decompFn.destroy();
+    }
+    rawBytes = null;
+    virtualWhlHref = `${parsed.origin}${parsed.pathname.slice(0, -3)}`;
+  } else {
+    whlBytes = rawBytes;
+    rawBytes = null;
+    virtualWhlHref = `${parsed.origin}${parsed.pathname}`;
+  }
+
+  inMemoryWheels.set(virtualWhlHref, whlBytes);
+  try {
+    await pyodide.loadPackage(virtualWhlHref);
+    return `local:${archiveHref}`;
+  } catch (loadErr) {
+    inMemoryWheels.delete(virtualWhlHref);
+    workerLog(
+      "warn",
+      currentPhase,
+      `pyodide.loadPackage rejected ${virtualWhlHref} (${loadErr?.message || loadErr}); retrying via micropip`
+    );
+    await pyodide.loadPackage("micropip");
+    inMemoryWheels.set(virtualWhlHref, whlBytes);
+    await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(${JSON.stringify(virtualWhlHref)}, deps=False)
+`);
+    return `local-micropip:${archiveHref}`;
+  } finally {
+    inMemoryWheels.delete(virtualWhlHref);
+  }
 }
 
 async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps = []) {
@@ -859,6 +991,15 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       setActiveCacheVersion(pyodideVersion);
       resetCacheStats();
       await openWasmCache();
+
+      const coreWheelHref = NANOCCT_CORE_WHEEL_URL
+        ? new URL(NANOCCT_CORE_WHEEL_URL, self.location.href).href
+        : "";
+      const purePyHref = PURE_PY_BUNDLE_URL
+        ? new URL(PURE_PY_BUNDLE_URL, self.location.href).href
+        : "";
+      const corePrefetch = prefetchArchiveBytes(coreWheelHref);
+      const purePrefetch = prefetchArchiveBytes(purePyHref);
 
       const cachedKernel = await hasCachedKernelWheel();
       const baseUrl = `https://cdn.jsdelivr.net/pyodide/${pyodideVersion}/full/`;
@@ -882,10 +1023,18 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       workerLog("info", "init:pyodide", `Pyodide runtime loaded in ${Math.round(performance.now() - tPy0)} ms`);
 
       setPhase("init:core-pkgs");
-      emitStatus("busy", "Loading micropip & numpy…");
+      const lockPkgs = pyodide.lockfile?.packages || pyodide._api?.lockfile_packages || null;
+      const corePkgs = ["numpy"];
+      if (lockPkgs && lockPkgs.lzma) {
+        corePkgs.push("lzma");
+      }
+      if (!coreWheelHref || !purePyHref || extraDeps.length > 0) {
+        corePkgs.push("micropip");
+      }
+      emitStatus("busy", `Loading ${corePkgs.join(", ")}…`);
       const tPkg0 = performance.now();
-      await pyodide.loadPackage(["micropip", "numpy"]);
-      workerLog("info", "init:core-pkgs", `Loaded micropip & numpy in ${Math.round(performance.now() - tPkg0)} ms`);
+      await pyodide.loadPackage(corePkgs);
+      workerLog("info", "init:core-pkgs", `Loaded ${corePkgs.join(", ")} in ${Math.round(performance.now() - tPkg0)} ms`);
 
       setPhase("init:bootstrap");
       pyodide.runPython(BOOTSTRAP_PYTHON);
@@ -894,57 +1043,93 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       installStubsFn.destroy();
 
       setPhase("init:nanocct-build123d");
-      const coreWheelHref = NANOCCT_CORE_WHEEL_URL
-        ? new URL(NANOCCT_CORE_WHEEL_URL, self.location.href).href
-        : "";
       emitStatus(
         "busy",
         cachedKernel
           ? "Loading cached nanocct & build123d…"
           : coreWheelHref
-            ? "Downloading trimmed nanocct & build123d (~15 MB, cached once)…"
+            ? "Downloading trimmed nanocct & build123d (~9 MB, cached once)…"
             : "Downloading nanocct & build123d (~29 MB, cached once)…"
       );
 
-      const purePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
       const blockedList = Array.from(BLOCKED_AUTO_INSTALL_PACKAGES);
       const tKernel0 = performance.now();
+      let kernelSource = "";
+      const attempts = [];
 
-      await pyodide.runPythonAsync(`
-import importlib
-import importlib.metadata
-import sys
+      if (coreWheelHref) {
+        try {
+          kernelSource = await installWheelArchive(coreWheelHref, corePrefetch);
+        } catch (err) {
+          attempts.push(`local ${coreWheelHref}: ${err?.message || err}`);
+          workerLog(
+            "warn",
+            "init:nanocct-build123d",
+            `Local trimmed wheel failed (${err?.message || err}); falling back to PyPI ${NANOCCT_SPEC}`
+          );
+        }
+      }
+
+      if (!kernelSource) {
+        await pyodide.loadPackage("micropip");
+        try {
+          await pyodide.runPythonAsync(`
 import micropip
+await micropip.install(${JSON.stringify(NANOCCT_SPEC)}, deps=False)
+`);
+          kernelSource = `pypi:${NANOCCT_SPEC}`;
+        } catch (exc) {
+          attempts.push(`pypi ${NANOCCT_SPEC}: ${exc?.message || exc}`);
+          const tags = pyodide.runPython(`
+try:
+    from packaging.tags import sys_tags
+    _tags = ", ".join(str(t) for t in list(sys_tags())[:6])
+except Exception:
+    _tags = "unknown"
+_tags
+`);
+          throw new Error(
+            "Unable to install a compatible WebAssembly nanocct wheel for this Pyodide runtime " +
+              `[${tags}]. Attempts: ${attempts.join(" | ")}`
+          );
+        }
+      }
 
-async def _install_nanocct():
-    core_url = ${JSON.stringify(coreWheelHref)}
-    spec = ${JSON.stringify(NANOCCT_SPEC)}
-    attempts = []
-    if core_url:
-        try:
-            await micropip.install(core_url, deps=False)
-            return f"local:{core_url}"
-        except Exception as exc:
-            attempts.append(f"local {core_url}: {exc}")
-    try:
-        await micropip.install(spec, deps=False)
-        return f"pypi:{spec}"
-    except Exception as exc:
-        attempts.append(f"pypi {spec}: {exc}")
-        try:
-            from packaging.tags import sys_tags
-            tags = ", ".join(str(t) for t in list(sys_tags())[:6])
-        except Exception:
-            tags = "unknown"
-        raise RuntimeError(
-            "Unable to install a compatible WebAssembly nanocct wheel for this Pyodide runtime "
-            f"[{tags}]. Attempts: {' | '.join(attempts)}"
-        ) from exc
+      let remainingPurePkgs = [];
+      if (purePyHref) {
+        try {
+          await ensureLzmaLoaded();
+          const pureBytes = await unwrapPrefetchedBytes(purePyHref, purePrefetch);
+          const installPureFn = pyodide.globals.get("install_pure_py_tar_xz");
+          try {
+            installPureFn(pureBytes);
+          } finally {
+            installPureFn.destroy();
+          }
+          remainingPurePkgs = [...extraDeps];
+        } catch (err) {
+          workerLog(
+            "warn",
+            "init:nanocct-build123d",
+            `Local pure-Python bundle failed (${err?.message || err}); falling back to micropip`
+          );
+          remainingPurePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
+        }
+      } else {
+        remainingPurePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
+      }
 
-_kernel_source = await _install_nanocct()
-await micropip.install(${JSON.stringify(purePkgs)}, deps=False)
+      if (remainingPurePkgs.length > 0) {
+        await pyodide.loadPackage("micropip");
+        await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(${JSON.stringify(remainingPurePkgs)}, deps=False)
+`);
+      }
 
-# Ensure typing_extensions matches the pinned requirement (Pyodide may pre-bundle an older copy)
+      // Ensure typing_extensions matches the pinned requirement (Pyodide may pre-bundle an older copy)
+      const needTe = pyodide.runPython(`
+import importlib.metadata
 _te_spec = ${JSON.stringify(TYPING_EXTENSIONS_SPEC)}
 _need_te = False
 try:
@@ -958,40 +1143,59 @@ try:
             pass
 except ImportError:
     _need_te = True
-
-if _need_te:
-    try:
-        await micropip.install(_te_spec, deps=False, reinstall=True)
-    except TypeError:
-        await micropip.install(_te_spec, deps=False)
-    sys.modules.pop("typing_extensions", None)
-
-importlib.invalidate_caches()
-import typing_extensions as _te
-if not hasattr(_te, "sentinel"):
-    raise RuntimeError(f"{_te_spec} required (loaded from {getattr(_te, '__file__', '?')})")
-
-# Verify import and auto-install only small pure-Python helper modules (never a second C++ kernel)
-_blocked = set(${JSON.stringify(blockedList)})
-for _ in range(6):
-    try:
-        import build123d
-        break
-    except ModuleNotFoundError as exc:
-        missing = (exc.name or "").split(".")[0]
-        if not missing or missing in _blocked:
-            raise RuntimeError(
-                f"build123d failed to import required module '{missing or exc.name}'. "
-                f"Kernel source was '{_kernel_source}'. Refusing to load conflicting native package."
-            ) from exc
-        await micropip.install(missing, deps=False)
-        importlib.invalidate_caches()
+_need_te
 `);
+      if (needTe) {
+        await pyodide.loadPackage("micropip");
+        await pyodide.runPythonAsync(`
+import importlib, sys, micropip
+_te_spec = ${JSON.stringify(TYPING_EXTENSIONS_SPEC)}
+try:
+    await micropip.install(_te_spec, deps=False, reinstall=True)
+except TypeError:
+    await micropip.install(_te_spec, deps=False)
+sys.modules.pop("typing_extensions", None)
+importlib.invalidate_caches()
+`);
+      }
+
+      pyodide.runPython(`
+import importlib, typing_extensions as _te
+importlib.invalidate_caches()
+if not hasattr(_te, "sentinel"):
+    raise RuntimeError(${JSON.stringify(TYPING_EXTENSIONS_SPEC)} + f" required (loaded from {getattr(_te, '__file__', '?')})")
+`);
+
+      // Verify import and auto-install only small pure-Python helper modules (never a second C++ kernel)
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const missing = pyodide.runPython(`
+_blocked = set(${JSON.stringify(blockedList)})
+_missing = ""
+try:
+    import build123d
+except ModuleNotFoundError as exc:
+    _mod = (exc.name or "").split(".")[0]
+    if not _mod or _mod in _blocked:
+        raise RuntimeError(
+            f"build123d failed to import required module '{_mod or exc.name}'. "
+            "Kernel source was '" + ${JSON.stringify(kernelSource)} + "'. Refusing to load conflicting native package."
+        ) from exc
+    _missing = _mod
+_missing
+`);
+        if (!missing) break;
+        await pyodide.loadPackage("micropip");
+        await pyodide.runPythonAsync(`
+import importlib, micropip
+await micropip.install(${JSON.stringify(missing)}, deps=False)
+importlib.invalidate_caches()
+`);
+      }
 
       workerLog(
         "info",
         "init:nanocct-build123d",
-        `Installed nanocct & build123d in ${Math.round(performance.now() - tKernel0)} ms`,
+        `Installed nanocct & build123d (${kernelSource}) in ${Math.round(performance.now() - tKernel0)} ms`,
         { ...cacheStats }
       );
 
@@ -1053,13 +1257,10 @@ _has_step
 
   const stepWheelHref = new URL(NANOCCT_STEP_WHEEL_URL, self.location.href).href;
   setPhase("init:nanocct-step");
-  emitStatus("busy", "Loading STEP exporter (~9 MB, cached once)…");
+  emitStatus("busy", "Loading STEP exporter (~5.4 MB, cached once)…");
   const t0 = performance.now();
-  await pyodide.runPythonAsync(`
-import micropip
-await micropip.install(${JSON.stringify(stepWheelHref)}, deps=False)
-prepare_after_step_addon()
-`);
+  await installWheelArchive(stepWheelHref);
+  pyodide.runPython("prepare_after_step_addon()");
   stepAddonLoaded = true;
   workerLog(
     "info",

@@ -16,9 +16,11 @@ import base64
 import functools
 import hashlib
 import http.server
+import importlib.metadata
 import importlib.util
 import io
 import json
+import lzma
 import math
 import os
 import re
@@ -26,6 +28,7 @@ import shutil
 import socketserver
 import struct
 import sys
+import tarfile
 import urllib.request
 import zipfile
 import zlib
@@ -729,6 +732,7 @@ def stamp_worker_runtime_deps(
         "NANOCCT_SPEC": json.dumps(runtime_deps["nanocct"]),
         "NANOCCT_CORE_WHEEL_URL": json.dumps(wheels.get("core_wheel", "")),
         "NANOCCT_STEP_WHEEL_URL": json.dumps(wheels.get("step_wheel", "")),
+        "PURE_PY_BUNDLE_URL": json.dumps(wheels.get("pure_py_bundle", "")),
         "ANYTREE_SPEC": json.dumps(runtime_deps["anytree"]),
         "TYPING_EXTENSIONS_SPEC": json.dumps(runtime_deps["typing_extensions"]),
     }
@@ -756,7 +760,9 @@ def stamp_worker_runtime_deps(
 # ---------------------------------------------------------------------------
 
 WHEEL_CACHE_DIR = ROOT_DIR / ".cache" / "wheels"
-WHEEL_TRIM_SCHEMA = 4
+WHEEL_TRIM_SCHEMA = 5
+PURE_PY_BUNDLE_DISTS = ("build123d", "anytree", "typing_extensions")
+_FIXED_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 
 NANOCCT_CORE_TOOLKITS = frozenset({
     "_AddOns",
@@ -893,17 +899,125 @@ def _fetch_upstream_nanocct_wasm_wheel(version: str, cache_dir: Path) -> Optiona
         return None
 
 
+def _wheel_entry_sort_key(name: str) -> Tuple[int, str]:
+    """Group C++ shared libs, then nanobind extensions, then Python shims/metadata for max solid LZMA ratio."""
+    if name.startswith("nanocct.libs/") and name.endswith(".so"):
+        return (0, name)
+    if name.endswith(".abi3.so"):
+        return (1, name)
+    return (2, name)
+
+
+def _write_solid_whl_xz(entries: List[Tuple[str, bytes]], dest_path: Path) -> None:
+    """Pack entries into a deterministic ZIP_STORED wheel and compress as a single solid .whl.xz stream."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as out_zf:
+        for arcname, data in entries:
+            zinfo = zipfile.ZipInfo(arcname, date_time=_FIXED_ZIP_DATE)
+            zinfo.compress_type = zipfile.ZIP_STORED
+            out_zf.writestr(zinfo, data)
+    compressed = lzma.compress(buf.getvalue(), preset=6)
+    tmp = dest_path.with_suffix(".xz.tmp")
+    tmp.write_bytes(compressed)
+    tmp.replace(dest_path)
+
+
+def build_pure_python_bundle(
+    out_dir: Path,
+    runtime_deps: Dict[str, Any],
+    wheel_cache_dir: Path = WHEEL_CACHE_DIR,
+) -> str:
+    """
+    Bundle pinned pure-Python distributions (`build123d`, `anytree`, `typing_extensions`)
+    into a single solid `.tar.xz` archive so cold browser boot skips `micropip` and PyPI.
+    """
+    collected_dists: List[Tuple[str, importlib.metadata.Distribution]] = []
+    for dist_name in PURE_PY_BUNDLE_DISTS:
+        spec = runtime_deps.get(dist_name, "")
+        m_ver = re.search(r"==\s*([0-9A-Za-z._+-]+)", spec)
+        want_ver = m_ver.group(1) if m_ver else ""
+        try:
+            dist = importlib.metadata.distribution(dist_name)
+        except importlib.metadata.PackageNotFoundError as exc:
+            print(f"  ! Warning: could not locate installed '{dist_name}' ({exc}); skipping pure_py_deps bundle.")
+            return ""
+        if want_ver and dist.version != want_ver:
+            print(
+                f"  ! Warning: local {dist_name}=={dist.version} != pinned {want_ver}; "
+                "skipping pure_py_deps bundle."
+            )
+            return ""
+        collected_dists.append((dist_name, dist))
+
+    key_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "schema": WHEEL_TRIM_SCHEMA,
+                "deps": {d: runtime_deps.get(d, "") for d in PURE_PY_BUNDLE_DISTS},
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:12]
+    bundle_name = "pure_py_deps.tar.xz"
+    cache_path = wheel_cache_dir / "pure_py" / f"s{WHEEL_TRIM_SCHEMA}_{key_hash}" / bundle_name
+
+    if not cache_path.is_file():
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tar_buf = io.BytesIO()
+        seen_names: set[str] = set()
+        with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+            for dist_name, dist in sorted(collected_dists, key=lambda pair: pair[0]):
+                files = sorted(dist.files or [], key=lambda p: p.as_posix())
+                for f in files:
+                    rel_posix = f.as_posix()
+                    if (
+                        "__pycache__" in rel_posix.split("/")
+                        or rel_posix.startswith("..")
+                        or rel_posix.startswith("/")
+                        or rel_posix.endswith((".pyc", ".pyo", ".pyi"))
+                        or rel_posix in seen_names
+                    ):
+                        continue
+                    full_path = Path(str(dist.locate_file(f)))
+                    if not full_path.is_file():
+                        continue
+                    data = full_path.read_bytes()
+                    ti = tarfile.TarInfo(rel_posix)
+                    ti.size = len(data)
+                    ti.mtime = 0
+                    ti.uid = 0
+                    ti.gid = 0
+                    ti.uname = ""
+                    ti.gname = ""
+                    ti.mode = 0o644
+                    tf.addfile(ti, io.BytesIO(data))
+                    seen_names.add(rel_posix)
+
+        compressed = lzma.compress(tar_buf.getvalue(), preset=6)
+        tmp = cache_path.with_suffix(".xz.tmp")
+        tmp.write_bytes(compressed)
+        tmp.replace(cache_path)
+
+    wheels_out = out_dir / "wheels"
+    wheels_out.mkdir(parents=True, exist_ok=True)
+    dst = wheels_out / bundle_name
+    shutil.copy2(cache_path, dst)
+    bundle_hash = _short_sha256(dst)
+    print(f"• Emitted pure-Python bundle: {bundle_name}={dst.stat().st_size / 1048576:.2f} MB")
+    return f"./wheels/{bundle_name}?v={bundle_hash}"
+
+
 def build_trimmed_nanocct_wheels(
     out_dir: Path,
     runtime_deps: Dict[str, Any],
     wheel_cache_dir: Path = WHEEL_CACHE_DIR,
 ) -> Dict[str, str]:
     """
-    Split the upstream `nanocct` WASM wheel into:
-      1. Core geometry wheel (`_site/wheels/nanocct-<ver>-...whl`): 16 modeling toolkits,
-         zero `.pyi` stubs, resilient `NCollection/__init__.py` (~14 MB vs ~28.3 MB upstream).
-      2. Lazy STEP addon wheel (`_site/wheels/nanocct_step-<ver>-...whl`): STEP/XCAF toolkits
-         loaded on demand only when the user exports a `.step` file (~7.5 MB).
+    Split the upstream `nanocct` WASM wheel into solid LZMA-compressed `ZIP_STORED` archives:
+      1. Core geometry wheel (`_site/wheels/nanocct-<ver>-...whl.xz`): 16 modeling toolkits,
+         zero `.pyi` stubs, resilient `NCollection/__init__.py` (~8.9 MB vs ~28.4 MB upstream).
+      2. Lazy STEP addon wheel (`_site/wheels/nanocct_step-<ver>-...whl.xz`): STEP/XCAF toolkits
+         loaded on demand only when the user exports a `.step` file (~5.4 MB).
     """
     spec = runtime_deps.get("nanocct", "")
     m_ver = re.search(r"==\s*([0-9A-Za-z._+-]+)", spec)
@@ -916,8 +1030,8 @@ def build_trimmed_nanocct_wheels(
         return {}
 
     upstream_sha = _short_sha256(upstream_whl)
-    core_name = upstream_whl.name
-    step_name = re.sub(r"^nanocct-", "nanocct_step-", core_name)
+    core_name = f"{upstream_whl.name}.xz"
+    step_name = f"{re.sub(r'^nanocct-', 'nanocct_step-', upstream_whl.name)}.xz"
 
     trim_key = f"s{WHEEL_TRIM_SCHEMA}_{upstream_sha}"
     trimmed_cache = wheel_cache_dir / "trimmed" / trim_key
@@ -927,7 +1041,7 @@ def build_trimmed_nanocct_wheels(
     if not (cached_core.is_file() and cached_step.is_file()):
         trimmed_cache.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(upstream_whl, "r") as zf:
-            names = zf.namelist()
+            names = sorted(zf.namelist(), key=_wheel_entry_sort_key)
             lib_by_base = {
                 n.rsplit("/", 1)[-1]: n for n in names if n.startswith("nanocct.libs/") and n.endswith(".so")
             }
@@ -974,85 +1088,83 @@ def build_trimmed_nanocct_wheels(
             dist_info_prefix = next((n.split("/", 1)[0] for n in names if ".dist-info/" in n), f"nanocct-{version}.dist-info")
             wheel_meta_text = zf.read(f"{dist_info_prefix}/WHEEL").decode("utf-8")
 
-            # 1. Write trimmed core wheel
-            core_tmp = cached_core.with_suffix(".whl.tmp")
+            # 1. Write trimmed core wheel (.whl.xz)
+            core_entries: List[Tuple[str, bytes]] = []
             core_records: List[str] = []
-            with zipfile.ZipFile(core_tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as out_core:
-                for n in names:
-                    if n.endswith(".pyi") or n == f"{dist_info_prefix}/RECORD":
+            for n in names:
+                if n.endswith(".pyi") or n == f"{dist_info_prefix}/RECORD":
+                    continue
+                if n.endswith(".so"):
+                    if n not in core_sos:
                         continue
-                    if n.endswith(".so"):
-                        if n not in core_sos:
-                            continue
-                        data = zf.read(n)
-                    elif n == "nanocct/NCollection/__init__.py":
-                        data = _rewrite_ncollection_init(zf.read(n).decode("utf-8")).encode("utf-8")
-                    elif n.startswith("nanocct/") and n.endswith(".py"):
-                        parts = n.split("/")
-                        if not (len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY):
-                            pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
-                            if pkg != "NCollection":
-                                tk = pkg_to_tk.get(pkg)
-                                if tk and tk not in NANOCCT_CORE_TOOLKITS:
-                                    continue
-                        data = zf.read(n)
-                    elif n.startswith(f"{dist_info_prefix}/") or n == "nanocct/py.typed":
-                        data = zf.read(n)
-                    else:
-                        continue
-                    out_core.writestr(n, data)
-                    core_records.append(_record_line(n, data))
-                rec_name = f"{dist_info_prefix}/RECORD"
-                core_records.append(f"{rec_name},,")
-                out_core.writestr(rec_name, ("\n".join(core_records) + "\n").encode("utf-8"))
-            core_tmp.replace(cached_core)
-
-            # 2. Write lazy STEP addon wheel
-            step_tmp = cached_step.with_suffix(".whl.tmp")
-            step_dist = f"nanocct_step-{version}.dist-info"
-            step_records: List[str] = []
-            with zipfile.ZipFile(step_tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as out_step:
-                for n in names:
-                    if n.endswith(".pyi"):
-                        continue
-                    if n.endswith(".so"):
-                        if n not in step_sos:
-                            continue
-                        data = zf.read(n)
-                    elif n.startswith("nanocct/") and n.endswith(".py"):
-                        parts = n.split("/")
-                        if len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY:
-                            continue
+                    data = zf.read(n)
+                elif n == "nanocct/NCollection/__init__.py":
+                    data = _rewrite_ncollection_init(zf.read(n).decode("utf-8")).encode("utf-8")
+                elif n.startswith("nanocct/") and n.endswith(".py"):
+                    parts = n.split("/")
+                    if not (len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY):
                         pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
-                        if pkg == "NCollection":
-                            continue
-                        tk = pkg_to_tk.get(pkg)
-                        if tk not in NANOCCT_STEP_TOOLKITS:
-                            continue
-                        data = zf.read(n)
-                    else:
+                        if pkg != "NCollection":
+                            tk = pkg_to_tk.get(pkg)
+                            if tk and tk not in NANOCCT_CORE_TOOLKITS:
+                                continue
+                    data = zf.read(n)
+                elif n.startswith(f"{dist_info_prefix}/") or n == "nanocct/py.typed":
+                    data = zf.read(n)
+                else:
+                    continue
+                core_entries.append((n, data))
+                core_records.append(_record_line(n, data))
+            rec_name = f"{dist_info_prefix}/RECORD"
+            core_records.append(f"{rec_name},,")
+            core_entries.append((rec_name, ("\n".join(core_records) + "\n").encode("utf-8")))
+            _write_solid_whl_xz(core_entries, cached_core)
+
+            # 2. Write lazy STEP addon wheel (.whl.xz)
+            step_dist = f"nanocct_step-{version}.dist-info"
+            step_entries: List[Tuple[str, bytes]] = []
+            step_records: List[str] = []
+            for n in names:
+                if n.endswith(".pyi"):
+                    continue
+                if n.endswith(".so"):
+                    if n not in step_sos:
                         continue
-                    out_step.writestr(n, data)
-                    step_records.append(_record_line(n, data))
+                    data = zf.read(n)
+                elif n.startswith("nanocct/") and n.endswith(".py"):
+                    parts = n.split("/")
+                    if len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY:
+                        continue
+                    pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
+                    if pkg == "NCollection":
+                        continue
+                    tk = pkg_to_tk.get(pkg)
+                    if tk not in NANOCCT_STEP_TOOLKITS:
+                        continue
+                    data = zf.read(n)
+                else:
+                    continue
+                step_entries.append((n, data))
+                step_records.append(_record_line(n, data))
 
-                step_metadata = (
-                    "Metadata-Version: 2.1\n"
-                    "Name: nanocct-step\n"
-                    f"Version: {version}\n"
-                    "Summary: Lazy-loaded STEP/XCAF toolkits split from nanocct for browser WASM.\n"
-                ).encode("utf-8")
-                step_wheel_bytes = wheel_meta_text.encode("utf-8")
-                for meta_name, meta_bytes in (
-                    (f"{step_dist}/METADATA", step_metadata),
-                    (f"{step_dist}/WHEEL", step_wheel_bytes),
-                ):
-                    out_step.writestr(meta_name, meta_bytes)
-                    step_records.append(_record_line(meta_name, meta_bytes))
+            step_metadata = (
+                "Metadata-Version: 2.1\n"
+                "Name: nanocct-step\n"
+                f"Version: {version}\n"
+                "Summary: Lazy-loaded STEP/XCAF toolkits split from nanocct for browser WASM.\n"
+            ).encode("utf-8")
+            step_wheel_bytes = wheel_meta_text.encode("utf-8")
+            for meta_name, meta_bytes in (
+                (f"{step_dist}/METADATA", step_metadata),
+                (f"{step_dist}/WHEEL", step_wheel_bytes),
+            ):
+                step_entries.append((meta_name, meta_bytes))
+                step_records.append(_record_line(meta_name, meta_bytes))
 
-                step_rec_name = f"{step_dist}/RECORD"
-                step_records.append(f"{step_rec_name},,")
-                out_step.writestr(step_rec_name, ("\n".join(step_records) + "\n").encode("utf-8"))
-            step_tmp.replace(cached_step)
+            step_rec_name = f"{step_dist}/RECORD"
+            step_records.append(f"{step_rec_name},,")
+            step_entries.append((step_rec_name, ("\n".join(step_records) + "\n").encode("utf-8")))
+            _write_solid_whl_xz(step_entries, cached_step)
 
     wheels_out = out_dir / "wheels"
     wheels_out.mkdir(parents=True, exist_ok=True)
@@ -1065,8 +1177,8 @@ def build_trimmed_nanocct_wheels(
     core_mb = (wheels_out / core_name).stat().st_size / 1048576
     step_mb = (wheels_out / step_name).stat().st_size / 1048576
     print(
-        f"• Emitted trimmed WASM wheels: core={core_mb:.1f} MB (was {orig_mb:.1f} MB, "
-        f"-{(1 - core_mb / orig_mb) * 100:.0f}%), lazy STEP addon={step_mb:.1f} MB"
+        f"• Emitted trimmed WASM wheels (.whl.xz): core={core_mb:.2f} MB (was {orig_mb:.2f} MB, "
+        f"-{(1 - core_mb / orig_mb) * 100:.0f}%), lazy STEP addon={step_mb:.2f} MB"
     )
     return {
         "core_wheel": f"./wheels/{core_name}?v={core_hash}",
@@ -1249,6 +1361,9 @@ def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use
     runtime_deps["pyodide"] = load_default_pyodide_version()
 
     wasm_wheels = build_trimmed_nanocct_wheels(out_dir, runtime_deps)
+    pure_py_bundle = build_pure_python_bundle(out_dir, runtime_deps)
+    if pure_py_bundle:
+        wasm_wheels["pure_py_bundle"] = pure_py_bundle
 
     # Copy shared web frontend
     if not WEB_DIR.is_dir():
