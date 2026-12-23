@@ -21,8 +21,10 @@ import contextlib
 import functools
 import http.server
 import json
+import lzma
 import re
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -127,11 +129,14 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
     wasm_wheels = site_manifest.get("wasm_wheels") or {}
     if wasm_wheels:
         site_worker_src = (site_dir / "cad-worker.js").read_text(encoding="utf-8")
-        for const_name, key in (
-            ("NANOCCT_CORE_WHEEL_URL", "core_wheel"),
-            ("NANOCCT_STEP_WHEEL_URL", "step_wheel"),
+        for const_name, key, max_bytes in (
+            ("NANOCCT_CORE_WHEEL_URL", "core_wheel", 11 * 1024 * 1024),
+            ("NANOCCT_STEP_WHEEL_URL", "step_wheel", 7 * 1024 * 1024),
+            ("PURE_PY_BUNDLE_URL", "pure_py_bundle", 1 * 1024 * 1024),
         ):
             want_url = wasm_wheels.get(key, "")
+            if not want_url:
+                raise AssertionError(f"Missing wasm_wheels[{key!r}] in _site/manifest.json")
             m = re.search(rf"^const {const_name} = (.+);$", site_worker_src, re.MULTILINE)
             if not m or json.loads(m.group(1)) != want_url:
                 raise AssertionError(
@@ -140,8 +145,14 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
             rel_path = want_url.split("?", 1)[0].lstrip("./")
             wheel_file = site_dir / rel_path
             if not wheel_file.is_file() or wheel_file.stat().st_size == 0:
-                raise AssertionError(f"Missing emitted trimmed wheel: {wheel_file}")
-        print(f"  ✓ Trimmed WASM wheels emitted & stamped ({wasm_wheels})")
+                raise AssertionError(f"Missing emitted trimmed archive: {wheel_file}")
+            size = wheel_file.stat().st_size
+            if size >= max_bytes:
+                raise AssertionError(
+                    f"Emitted archive {wheel_file.name} exceeds size budget: "
+                    f"{size / 1048576:.2f} MB >= {max_bytes / 1048576:.2f} MB"
+                )
+        print(f"  ✓ Trimmed WASM archives emitted & stamped ({wasm_wheels})")
 
     for key, dist_name in (
         ("build123d", "build123d"),
@@ -182,6 +193,21 @@ def verify_worker_bootstrap_all_projects(site_dir: Path) -> None:
     bootstrap_code = extract_bootstrap_python(WEB_WORKER_PATH)
     ns: Dict[str, Any] = {}
     exec(bootstrap_code, ns)
+    assert ns["decompress_xz_bytes"](lzma.compress(b"ok")) == b"ok", "decompress_xz_bytes round-trip failed"
+    pure_py_url = (site_manifest.get("wasm_wheels") or {}).get("pure_py_bundle", "")
+    if pure_py_url:
+        pure_py_path = site_dir / pure_py_url.split("?", 1)[0].lstrip("./")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ns["install_pure_py_tar_xz"](pure_py_path.read_bytes(), tmp_dir)
+            tmp_path = Path(tmp_dir)
+            for rel_check in (
+                "build123d/__init__.py",
+                "anytree/__init__.py",
+                "typing_extensions.py",
+            ):
+                if not (tmp_path / rel_check).is_file():
+                    raise AssertionError(f"pure_py_deps.tar.xz missing expected file: {rel_check}")
+        print(f"  ✓ Verified decompress_xz_bytes & {pure_py_path.name} ({pure_py_path.stat().st_size / 1024:.0f} KB)")
     ns["install_stubs"]([])
     ns["install_wasm_geometry_guards"]()
     versions = json.loads(ns["collect_runtime_versions"]())
@@ -321,6 +347,7 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
 
     console_lines: List[str] = []
     page_errors: List[str] = []
+    requested_urls: List[str] = []
 
     with serve_site_in_background(site_dir) as base_url, sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -336,6 +363,7 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
 
         page.on("console", lambda msg: console_lines.append(f"[{msg.type}] {msg.text}"))
         page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on("request", lambda req: requested_urls.append(req.url))
 
         try:
             # 1. Gallery load & navigation into project workspace
@@ -373,11 +401,11 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
             state_1 = _wait_for_wasm_build(page, target_build_count=1, timeout_s=timeout_s)
             after_metrics_1 = page.inner_text("#metrics-container")
 
-            micropip_loads = sum("Loading micropip, numpy" in line for line in console_lines)
-            if state_1["initAttempts"] != 1 or micropip_loads > 1:
+            init_core_logs = sum("[CAD Worker][init:core-pkgs] Loaded " in line for line in console_lines)
+            if state_1["initAttempts"] != 1 or init_core_logs > 1:
                 raise AssertionError(
                     f"Expected exactly 1 kernel initialization, saw initAttempts={state_1['initAttempts']}, "
-                    f"micropipLoads={micropip_loads}"
+                    f"initCoreLogs={init_core_logs}"
                 )
             if after_metrics_1 == initial_metrics:
                 raise AssertionError(
@@ -455,8 +483,14 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
             if page_errors:
                 raise AssertionError(f"Uncaught page errors during test: {page_errors}")
 
+            pypi_reqs = [
+                u for u in requested_urls if "pypi.org" in u or "pythonhosted.org" in u
+            ]
+            if pypi_reqs:
+                raise AssertionError(f"Unexpected runtime PyPI request(s): {pypi_reqs}")
+
             print(
-                f"  ✓ Cached reload build succeeded (cache hits={cache_hits}, status='{state_reload['statusText']}')"
+                f"  ✓ Cached reload build succeeded (cache hits={cache_hits}, status='{state_reload['statusText']}', 0 PyPI requests)"
             )
         except Exception:
             print("\n--- Browser Console Log Tail ---", file=sys.stderr)
