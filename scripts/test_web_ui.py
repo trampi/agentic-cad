@@ -58,7 +58,13 @@ def extract_bootstrap_python(worker_js_path: Path) -> str:
     match = re.search(r"const BOOTSTRAP_PYTHON = `(.*?)`;", source, re.DOTALL)
     if not match:
         raise RuntimeError(f"Could not locate BOOTSTRAP_PYTHON in {worker_js_path}")
-    return match.group(1)
+    code = match.group(1)
+    if "\\x00" in code or "\\0" in code or "\x00" in code:
+        raise AssertionError(
+            f"BOOTSTRAP_PYTHON in {worker_js_path} contains a JS NUL escape (\\x00/\\0), "
+            "which evaluates to a literal null byte in a JS template literal."
+        )
+    return code
 
 
 def pick_perturbed_numeric_value(field_schema: Dict[str, Any]) -> float | int:
@@ -117,6 +123,25 @@ def verify_dependency_alignment(site_dir: Path, site_manifest: Dict[str, Any]) -
                 raise AssertionError(
                     f"{worker_path} {const_name} drift:\n  expected: {want_val!r}\n  found:    {got_val!r}"
                 )
+
+    wasm_wheels = site_manifest.get("wasm_wheels") or {}
+    if wasm_wheels:
+        site_worker_src = (site_dir / "cad-worker.js").read_text(encoding="utf-8")
+        for const_name, key in (
+            ("NANOCCT_CORE_WHEEL_URL", "core_wheel"),
+            ("NANOCCT_STEP_WHEEL_URL", "step_wheel"),
+        ):
+            want_url = wasm_wheels.get(key, "")
+            m = re.search(rf"^const {const_name} = (.+);$", site_worker_src, re.MULTILINE)
+            if not m or json.loads(m.group(1)) != want_url:
+                raise AssertionError(
+                    f"_site/cad-worker.js {const_name} mismatch: expected {want_url!r}"
+                )
+            rel_path = want_url.split("?", 1)[0].lstrip("./")
+            wheel_file = site_dir / rel_path
+            if not wheel_file.is_file() or wheel_file.stat().st_size == 0:
+                raise AssertionError(f"Missing emitted trimmed wheel: {wheel_file}")
+        print(f"  ✓ Trimmed WASM wheels emitted & stamped ({wasm_wheels})")
 
     for key, dist_name in (
         ("build123d", "build123d"),
@@ -207,6 +232,13 @@ def verify_worker_bootstrap_all_projects(site_dir: Path) -> None:
                 f"{slug}: adjusting '{target_field['key']}' from {target_field['default']} to {new_val} "
                 "did not change mesh geometry or metrics"
             )
+
+        # Verify NumPy binary STL export works for the first printable part
+        printable = next((p for p in perturbed_res["parts"] if p["printable"]), None)
+        if printable is not None:
+            stl_bytes = ns["export_part_stl_bytes"](printable["name"])
+            if len(stl_bytes) < 84 or (len(stl_bytes) - 84) % 50 != 0:
+                raise AssertionError(f"{slug}/{printable['name']}: invalid binary STL length {len(stl_bytes)}")
 
         print(
             f"  ✓ {slug}: slider '{target_field['key']}' ({target_field['default']} -> {new_val}) "
@@ -380,6 +412,32 @@ def verify_browser_ui_sliders(site_dir: Path, project_slug: str, timeout_s: floa
                     f"Warm slider rebuild unexpectedly re-initialized kernel (initAttempts={state_2['initAttempts']})"
                 )
             print(f"  ✓ Warm in-RAM slider rebuild completed in {warm_s:.2f}s ({state_2['statusText']})")
+
+            # 3b. Verify live WASM binary STL export (NumPy encoder, no _TKDESTL)
+            print("  • Clicking STL export button to verify NumPy binary STL download...")
+            with page.expect_download(timeout=30_000) as stl_dl_info:
+                page.locator("#export-buttons button.export-seg-btn", has_text="STL").first.click()
+            stl_dl = stl_dl_info.value
+            stl_path = stl_dl.path()
+            stl_size = Path(stl_path).stat().st_size if stl_path else 0
+            if not stl_dl.suggested_filename.endswith(".stl") or stl_size < 84 or (stl_size - 84) % 50 != 0:
+                raise AssertionError(
+                    f"Invalid STL download: filename={stl_dl.suggested_filename!r}, size={stl_size}"
+                )
+            print(f"  ✓ Live WASM STL export succeeded ({stl_dl.suggested_filename}, {stl_size:,} bytes)")
+
+            # 3c. Verify lazy STEP addon load + exact B-Rep STEP export
+            print("  • Clicking STEP export button to verify lazy nanocct_step load & STEP download...")
+            with page.expect_download(timeout=int(timeout_s * 1000)) as step_dl_info:
+                page.locator("#export-buttons button.export-seg-btn", has_text="STEP").first.click()
+            step_dl = step_dl_info.value
+            step_path = step_dl.path()
+            step_bytes = Path(step_path).read_bytes() if step_path else b""
+            if not step_dl.suggested_filename.endswith(".step") or b"ISO-10303-21;" not in step_bytes[:200]:
+                raise AssertionError(
+                    f"Invalid STEP download: filename={step_dl.suggested_filename!r}, size={len(step_bytes)}"
+                )
+            print(f"  ✓ Lazy STEP addon & export succeeded ({step_dl.suggested_filename}, {len(step_bytes):,} bytes)")
 
             # 4. Reload page in same browser context to verify CacheStorage reload path
             console_lines.clear()

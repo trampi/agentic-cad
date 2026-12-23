@@ -45,10 +45,12 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: python -m playwright install --with-deps chromium
 
-      - name: Cache per-project CAD site bundles
+      - name: Cache per-project CAD site bundles & trimmed WASM wheels
         uses: actions/cache@v4
         with:
-          path: .cache/site_build
+          path: |
+            .cache/site_build
+            .cache/wheels
           key: site-build-${{ hashFiles('projects/**/model.py', 'projects/**/README.md', 'projects/**/SPEC.md', 'projects/**/photos/**', 'requirements.txt', 'scripts/build_site.py') }}
           restore-keys: |
             site-build-

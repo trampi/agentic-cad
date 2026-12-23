@@ -8,14 +8,17 @@ let taskQueue = Promise.resolve();
 let currentPhase = "idle";
 let kernelMeta = null;
 let fatalErrorOccurred = false;
+let stepAddonLoaded = false;
 
 const WASM_CACHE_PREFIX = "agentic-cad-wasm-";
-const WASM_CACHE_SCHEMA = "v4";
+const WASM_CACHE_SCHEMA = "v5";
 
 // Pinned defaults matching root requirements.txt (stamped automatically into
 // _site/cad-worker.js by scripts/build_site.py).
 const BUILD123D_SPEC = "build123d==0.15.0";
 const NANOCCT_SPEC = "nanocct==8.0.2.2";
+const NANOCCT_CORE_WHEEL_URL = "";
+const NANOCCT_STEP_WHEEL_URL = "";
 const ANYTREE_SPEC = "anytree==2.13.0";
 const TYPING_EXTENSIONS_SPEC = "typing_extensions==4.16.0";
 const BLOCKED_AUTO_INSTALL_PACKAGES = new Set([
@@ -157,10 +160,11 @@ function classifyCachePolicy(reqUrl) {
   }
 
   // Versioned Python wheels and Pyodide distribution assets are immutable:
-  // always serve them cache-first, even when hosted under yeicor.github.io/OCP.wasm/.
+  // always serve them cache-first (including self-hosted trimmed wheels in ./wheels/).
   if (
     reqUrl.startsWith("https://cdn.jsdelivr.net/pyodide/") ||
     reqUrl.startsWith("https://files.pythonhosted.org/") ||
+    (parsed.origin === self.location.origin && isWheelPathname(parsed.pathname)) ||
     (TRUSTED_WHEEL_HOSTS.has(parsed.hostname) && isWheelPathname(parsed.pathname))
   ) {
     return "immutable";
@@ -454,10 +458,49 @@ class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def exec_module(self, module):
         pass
 
+class _NanocctMissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Fallback stub finder placed AFTER PathFinder for stripped nanocct subpackages.
+
+    Leaves nanocct._TK* unstubbed so NCollection's try/except ImportError skips
+    missing toolkits cleanly, while stubbing stripped OCCT package shims (e.g.
+    IGES, V3d, STEP before lazy load) so build123d imports cleanly.
+    """
+    def find_spec(self, fullname, path, target=None):
+        parts = fullname.split(".")
+        if len(parts) >= 2 and parts[0] == "nanocct":
+            sub = parts[1]
+            if not sub.startswith("_TK") and sub != "NCollection":
+                return importlib.util.spec_from_loader(fullname, self, is_package=True)
+        return None
+    def create_module(self, spec):
+        m = _StubModule(spec.name)
+        m.__path__ = []
+        return m
+    def exec_module(self, module):
+        pass
+
 def install_stubs(extra_deps):
     roots = DEFAULT_STUB_ROOTS - set(extra_deps or [])
-    sys.meta_path[:] = [f for f in sys.meta_path if not isinstance(f, _StubFinder)]
+    sys.meta_path[:] = [
+        f for f in sys.meta_path if not isinstance(f, (_StubFinder, _NanocctMissingFinder))
+    ]
     sys.meta_path.insert(0, _StubFinder(roots))
+    sys.meta_path.append(_NanocctMissingFinder())
+
+def prepare_after_step_addon():
+    """Clear stubbed nanocct/exporters3d modules after lazy-loading the STEP addon wheel."""
+    for mod_name in list(sys.modules):
+        mod = sys.modules.get(mod_name)
+        if mod_name.startswith("nanocct.") and isinstance(mod, _StubModule):
+            del sys.modules[mod_name]
+    importlib.invalidate_caches()
+    if "nanocct.NCollection" in sys.modules:
+        importlib.reload(sys.modules["nanocct.NCollection"])
+    if "build123d.exporters3d" in sys.modules:
+        del sys.modules["build123d.exporters3d"]
+    import build123d
+    import build123d.exporters3d as _exp3d
+    build123d.export_step = _exp3d.export_step
 
 def install_wasm_geometry_guards():
     import build123d
@@ -705,14 +748,47 @@ def build_model_payload(params_json, tolerance=0.2, angular_tolerance=0.3):
         "timings_json": json.dumps(timings),
     }
 
+def _shape_to_binary_stl(shape, tolerance=0.05, angular_tolerance=0.1):
+    """Encode a build123d Shape as a standard binary STL using NumPy (no _TKDESTL needed)."""
+    import struct
+    import numpy as np
+
+    pos_bytes, idx_bytes, n_verts, n_tris, _, _ = _fast_tessellate(
+        shape, float(tolerance), float(angular_tolerance)
+    )
+    header = b"Binary STL exported by build123d web customizer".ljust(80, bytes(1))
+    if n_tris <= 0:
+        return header + struct.pack("<I", 0)
+
+    verts = np.frombuffer(pos_bytes, dtype="<f4").reshape(-1, 3)
+    tris = np.frombuffer(idx_bytes, dtype="<u4").reshape(-1, 3)
+    v0 = verts[tris[:, 0]]
+    v1 = verts[tris[:, 1]]
+    v2 = verts[tris[:, 2]]
+    normals = np.cross(v1 - v0, v2 - v0)
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.divide(normals, lengths, out=np.zeros_like(normals), where=lengths > 1e-12)
+
+    stl_dtype = np.dtype([
+        ("normal", "<f4", (3,)),
+        ("v0", "<f4", (3,)),
+        ("v1", "<f4", (3,)),
+        ("v2", "<f4", (3,)),
+        ("attr", "<u2"),
+    ])
+    records = np.empty(n_tris, dtype=stl_dtype)
+    records["normal"] = normals
+    records["v0"] = v0
+    records["v1"] = v1
+    records["v2"] = v2
+    records["attr"] = 0
+    return header + struct.pack("<I", n_tris) + records.tobytes()
+
 def export_part_stl_bytes(part_name):
-    import build123d
     target = next((p for p in _LAST_PARTS if p["name"] == part_name), None)
     if target is None:
         raise KeyError(f"Part not found: {part_name}")
-    with tempfile.NamedTemporaryFile(suffix=".stl") as f:
-        build123d.export_stl(target["shape"], f.name)
-        return Path(f.name).read_bytes()
+    return _shape_to_binary_stl(target["shape"], tolerance=0.05, angular_tolerance=0.1)
 
 def export_part_step_bytes(part_name):
     import build123d
@@ -748,6 +824,7 @@ function resetKernelState() {
   initPromise = null;
   kernelMeta = null;
   fatalErrorOccurred = false;
+  stepAddonLoaded = false;
 }
 
 function isFatalPyodideError(err) {
@@ -817,11 +894,16 @@ async function ensureKernel(pyodideVersion = DEFAULT_PYODIDE_VERSION, extraDeps 
       installStubsFn.destroy();
 
       setPhase("init:nanocct-build123d");
+      const coreWheelHref = NANOCCT_CORE_WHEEL_URL
+        ? new URL(NANOCCT_CORE_WHEEL_URL, self.location.href).href
+        : "";
       emitStatus(
         "busy",
         cachedKernel
           ? "Loading cached nanocct & build123d…"
-          : "Downloading nanocct & build123d (~29 MB, cached once)…"
+          : coreWheelHref
+            ? "Downloading trimmed nanocct & build123d (~15 MB, cached once)…"
+            : "Downloading nanocct & build123d (~29 MB, cached once)…"
       );
 
       const purePkgs = [BUILD123D_SPEC, ANYTREE_SPEC, ...extraDeps];
@@ -835,11 +917,20 @@ import sys
 import micropip
 
 async def _install_nanocct():
+    core_url = ${JSON.stringify(coreWheelHref)}
     spec = ${JSON.stringify(NANOCCT_SPEC)}
+    attempts = []
+    if core_url:
+        try:
+            await micropip.install(core_url, deps=False)
+            return f"local:{core_url}"
+        except Exception as exc:
+            attempts.append(f"local {core_url}: {exc}")
     try:
         await micropip.install(spec, deps=False)
         return f"pypi:{spec}"
     except Exception as exc:
+        attempts.append(f"pypi {spec}: {exc}")
         try:
             from packaging.tags import sys_tags
             tags = ", ".join(str(t) for t in list(sys_tags())[:6])
@@ -847,7 +938,7 @@ async def _install_nanocct():
             tags = "unknown"
         raise RuntimeError(
             "Unable to install a compatible WebAssembly nanocct wheel for this Pyodide runtime "
-            f"[{tags}] (spec={spec}): {exc}"
+            f"[{tags}]. Attempts: {' | '.join(attempts)}"
         ) from exc
 
 _kernel_source = await _install_nanocct()
@@ -943,6 +1034,39 @@ for _ in range(6):
   })();
 
   return initPromise;
+}
+
+async function ensureStepAddon() {
+  if (stepAddonLoaded || !NANOCCT_STEP_WHEEL_URL) return;
+  const hasStepAlready = pyodide.runPython(`
+try:
+    import nanocct._TKDESTEP
+    _has_step = True
+except ImportError:
+    _has_step = False
+_has_step
+`);
+  if (hasStepAlready) {
+    stepAddonLoaded = true;
+    return;
+  }
+
+  const stepWheelHref = new URL(NANOCCT_STEP_WHEEL_URL, self.location.href).href;
+  setPhase("init:nanocct-step");
+  emitStatus("busy", "Loading STEP exporter (~9 MB, cached once)…");
+  const t0 = performance.now();
+  await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(${JSON.stringify(stepWheelHref)}, deps=False)
+prepare_after_step_addon()
+`);
+  stepAddonLoaded = true;
+  workerLog(
+    "info",
+    "init:nanocct-step",
+    `Installed lazy STEP addon in ${Math.round(performance.now() - t0)} ms`,
+    { url: stepWheelHref, ...cacheStats }
+  );
 }
 
 async function loadProject(slug, modelUrl, pyodideVersion, extraDeps) {
@@ -1102,6 +1226,7 @@ async function handleMessage(msg) {
 
     if (msg.type === "export_step") {
       await loadProject(msg.slug, msg.modelUrl, msg.pyodideVersion, msg.extraDeps || []);
+      await ensureStepAddon();
       const targetPart = msg.partName || null;
       setPhase(targetPart ? `export-step:${msg.slug}:${targetPart}` : `export-step:${msg.slug}`);
       emitStatus("busy", targetPart ? `Exporting ${targetPart}.step…` : "Exporting exact B-Rep STEP…");

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
 import argparse
+import base64
 import functools
 import hashlib
 import http.server
@@ -25,6 +26,8 @@ import shutil
 import socketserver
 import struct
 import sys
+import urllib.request
+import zipfile
 import zlib
 from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
@@ -711,14 +714,21 @@ def load_pinned_runtime_deps(requirements_path: Path | None = None) -> Dict[str,
     }
 
 
-def stamp_worker_runtime_deps(worker_path: Path, runtime_deps: Dict[str, Any]) -> None:
+def stamp_worker_runtime_deps(
+    worker_path: Path,
+    runtime_deps: Dict[str, Any],
+    wasm_wheels: Optional[Dict[str, str]] = None,
+) -> None:
     """Stamp pinned dependency constants from `requirements.txt` into emitted cad-worker.js."""
     if not worker_path.is_file():
         raise FileNotFoundError(f"Missing emitted worker file: {worker_path}")
 
+    wheels = wasm_wheels or {}
     replacements = {
         "BUILD123D_SPEC": json.dumps(runtime_deps["build123d"]),
         "NANOCCT_SPEC": json.dumps(runtime_deps["nanocct"]),
+        "NANOCCT_CORE_WHEEL_URL": json.dumps(wheels.get("core_wheel", "")),
+        "NANOCCT_STEP_WHEEL_URL": json.dumps(wheels.get("step_wheel", "")),
         "ANYTREE_SPEC": json.dumps(runtime_deps["anytree"]),
         "TYPING_EXTENSIONS_SPEC": json.dumps(runtime_deps["typing_extensions"]),
     }
@@ -739,6 +749,329 @@ def stamp_worker_runtime_deps(worker_path: Path, runtime_deps: Dict[str, Any]) -
         text = new_text
 
     worker_path.write_text(text, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Trimmed nanocct WASM wheel builder (Core geometry + lazy STEP addon)
+# ---------------------------------------------------------------------------
+
+WHEEL_CACHE_DIR = ROOT_DIR / ".cache" / "wheels"
+WHEEL_TRIM_SCHEMA = 4
+
+NANOCCT_CORE_TOOLKITS = frozenset({
+    "_AddOns",
+    "_TKBO", "_TKBRep", "_TKBool", "_TKFeat", "_TKFillet", "_TKG2d", "_TKG3d",
+    "_TKGeomAlgo", "_TKGeomBase", "_TKMath", "_TKMesh", "_TKOffset", "_TKPrim",
+    "_TKShHealing", "_TKTopAlgo", "_TKernel",
+})
+
+NANOCCT_STEP_TOOLKITS = frozenset({
+    "_TKDESTEP", "_TKXCAF", "_TKLCAF", "_TKXSBase", "_TKDE", "_TKCAF", "_TKCDF",
+    "_TKVCAF", "_TKV3d", "_TKService", "_TKHLR", "_TKBinL", "_TKDEIGES",
+})
+
+
+def _read_uleb128(buf: bytes, pos: int) -> Tuple[int, int]:
+    val = 0
+    shift = 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, pos
+        shift += 7
+
+
+def _wasm_needed_dynlibs(data: bytes) -> List[str]:
+    """Parse WASM `dylink.0` section (sub-section 2 = WASM_DYLINK_NEEDED)."""
+    if data[:4] != b"\x00asm":
+        return []
+    pos = 8
+    length = len(data)
+    while pos < length:
+        sec_id = data[pos]
+        pos += 1
+        sec_len, pos = _read_uleb128(data, pos)
+        sec_end = pos + sec_len
+        if sec_id == 0:
+            name_len, p = _read_uleb128(data, pos)
+            name = data[p : p + name_len].decode("utf-8", "replace")
+            p += name_len
+            if name == "dylink.0":
+                needed: List[str] = []
+                while p < sec_end:
+                    sub_id = data[p]
+                    p += 1
+                    sub_len, p = _read_uleb128(data, p)
+                    sub_end = p + sub_len
+                    if sub_id == 2:
+                        cnt, q = _read_uleb128(data, p)
+                        for _ in range(cnt):
+                            slen, q = _read_uleb128(data, q)
+                            needed.append(data[q : q + slen].decode("utf-8", "replace"))
+                            q += slen
+                    p = sub_end
+                return needed
+        pos = sec_end
+    return []
+
+
+def _rewrite_ncollection_init(source: str) -> str:
+    """Make nanocct/NCollection/__init__.py resilient to stripped & lazy-loaded toolkits."""
+    out: List[str] = []
+    in_instances = False
+    for line in source.splitlines():
+        if not in_instances:
+            m_tk = re.match(r"^(import nanocct\._TK\w+.*)$", line)
+            if m_tk:
+                out.append("try:")
+                out.append(f"    {m_tk.group(1)}")
+                out.append("except ImportError:")
+                out.append("    pass")
+                continue
+            m_pkg = re.match(r"^(import nanocct\.([A-Za-z0-9_]+) as (_m_[A-Za-z0-9_]+).*)$", line)
+            if m_pkg:
+                out.append("try:")
+                out.append(f"    {m_pkg.group(1)}")
+                out.append("except ImportError:")
+                out.append(f"    {m_pkg.group(3)} = None")
+                continue
+            if line.strip() == "_instances = {":
+                in_instances = True
+                out.append("    _instances = {}")
+                continue
+            out.append(line)
+        else:
+            if line.strip() == "}":
+                in_instances = False
+                continue
+            m_entry = re.match(r"^\s+(.+?):\s*([A-Za-z0-9_]+),\s*$", line)
+            if m_entry:
+                k_expr, v_name = m_entry.group(1), m_entry.group(2)
+                out.append("    try:")
+                out.append(f"        _instances[{k_expr}] = {v_name}")
+                out.append("    except Exception:")
+                out.append("        pass")
+                continue
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def _record_line(arcname: str, data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+    return f"{arcname},sha256={digest},{len(data)}"
+
+
+def _fetch_upstream_nanocct_wasm_wheel(version: str, cache_dir: Path) -> Optional[Path]:
+    """Return path to cached upstream `nanocct` WASM wheel, downloading from PyPI if needed."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = sorted(cache_dir.glob(f"nanocct-{version}-*pyemscripten*_wasm32.whl"))
+    if cached:
+        return cached[-1]
+
+    meta_url = f"https://pypi.org/pypi/nanocct/{version}/json"
+    try:
+        with urllib.request.urlopen(meta_url, timeout=30) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+        wasm_entry = next(
+            (u for u in meta.get("urls", []) if "pyemscripten" in u.get("filename", "") and u.get("filename", "").endswith(".whl")),
+            None,
+        )
+        if not wasm_entry:
+            print(f"  ! Warning: no pyemscripten WASM wheel found on PyPI for nanocct=={version}")
+            return None
+        dest = cache_dir / wasm_entry["filename"]
+        tmp = dest.with_suffix(".whl.tmp")
+        print(f"• Downloading upstream {wasm_entry['filename']} ({wasm_entry['size'] / 1048576:.1f} MB) for wheel trimming...")
+        with urllib.request.urlopen(wasm_entry["url"], timeout=120) as resp:
+            tmp.write_bytes(resp.read())
+        tmp.replace(dest)
+        return dest
+    except Exception as exc:
+        print(f"  ! Warning: could not fetch upstream nanocct WASM wheel ({exc}); browser will fall back to PyPI.")
+        return None
+
+
+def build_trimmed_nanocct_wheels(
+    out_dir: Path,
+    runtime_deps: Dict[str, Any],
+    wheel_cache_dir: Path = WHEEL_CACHE_DIR,
+) -> Dict[str, str]:
+    """
+    Split the upstream `nanocct` WASM wheel into:
+      1. Core geometry wheel (`_site/wheels/nanocct-<ver>-...whl`): 16 modeling toolkits,
+         zero `.pyi` stubs, resilient `NCollection/__init__.py` (~14 MB vs ~28.3 MB upstream).
+      2. Lazy STEP addon wheel (`_site/wheels/nanocct_step-<ver>-...whl`): STEP/XCAF toolkits
+         loaded on demand only when the user exports a `.step` file (~7.5 MB).
+    """
+    spec = runtime_deps.get("nanocct", "")
+    m_ver = re.search(r"==\s*([0-9A-Za-z._+-]+)", spec)
+    if not m_ver:
+        return {}
+    version = m_ver.group(1)
+
+    upstream_whl = _fetch_upstream_nanocct_wasm_wheel(version, wheel_cache_dir)
+    if upstream_whl is None or not upstream_whl.is_file():
+        return {}
+
+    upstream_sha = _short_sha256(upstream_whl)
+    core_name = upstream_whl.name
+    step_name = re.sub(r"^nanocct-", "nanocct_step-", core_name)
+
+    trim_key = f"s{WHEEL_TRIM_SCHEMA}_{upstream_sha}"
+    trimmed_cache = wheel_cache_dir / "trimmed" / trim_key
+    cached_core = trimmed_cache / core_name
+    cached_step = trimmed_cache / step_name
+
+    if not (cached_core.is_file() and cached_step.is_file()):
+        trimmed_cache.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(upstream_whl, "r") as zf:
+            names = zf.namelist()
+            lib_by_base = {
+                n.rsplit("/", 1)[-1]: n for n in names if n.startswith("nanocct.libs/") and n.endswith(".so")
+            }
+            deps_map: Dict[str, List[str]] = {}
+            for n in names:
+                if n.endswith(".so"):
+                    deps_map[n] = [
+                        lib_by_base[d] for d in _wasm_needed_dynlibs(zf.read(n)) if d in lib_by_base
+                    ]
+
+            def _closure(toolkits: frozenset[str]) -> set[str]:
+                files: set[str] = set()
+                stack = [f"nanocct/{tk}.abi3.so" for tk in toolkits if f"nanocct/{tk}.abi3.so" in deps_map]
+                while stack:
+                    cur = stack.pop()
+                    if cur in files:
+                        continue
+                    files.add(cur)
+                    for dep in deps_map.get(cur, ()):
+                        if dep not in files:
+                            stack.append(dep)
+                return files
+
+            core_sos = _closure(NANOCCT_CORE_TOOLKITS)
+            step_sos = _closure(NANOCCT_CORE_TOOLKITS | NANOCCT_STEP_TOOLKITS) - core_sos
+
+            # Map OCCT subpackage/module -> toolkit by scanning shim .py imports
+            # Handles both package dirs (`nanocct/<Pkg>/__init__.py`) and single-file shims (`nanocct/<Pkg>.py`).
+            TOP_LEVEL_CORE_PY = {"__init__.py", "_templates.py", "all.py"}
+            pkg_to_tk: Dict[str, str] = {}
+            for n in names:
+                if n.startswith("nanocct/") and n.endswith(".py"):
+                    parts = n.split("/")
+                    if len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY:
+                        continue
+                    pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
+                    if pkg == "NCollection":
+                        continue
+                    if pkg not in pkg_to_tk:
+                        m_tk = re.search(r"from nanocct\.(_[A-Za-z0-9_]+)", zf.read(n).decode("utf-8", "replace"))
+                        if m_tk:
+                            pkg_to_tk[pkg] = m_tk.group(1)
+
+            dist_info_prefix = next((n.split("/", 1)[0] for n in names if ".dist-info/" in n), f"nanocct-{version}.dist-info")
+            wheel_meta_text = zf.read(f"{dist_info_prefix}/WHEEL").decode("utf-8")
+
+            # 1. Write trimmed core wheel
+            core_tmp = cached_core.with_suffix(".whl.tmp")
+            core_records: List[str] = []
+            with zipfile.ZipFile(core_tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as out_core:
+                for n in names:
+                    if n.endswith(".pyi") or n == f"{dist_info_prefix}/RECORD":
+                        continue
+                    if n.endswith(".so"):
+                        if n not in core_sos:
+                            continue
+                        data = zf.read(n)
+                    elif n == "nanocct/NCollection/__init__.py":
+                        data = _rewrite_ncollection_init(zf.read(n).decode("utf-8")).encode("utf-8")
+                    elif n.startswith("nanocct/") and n.endswith(".py"):
+                        parts = n.split("/")
+                        if not (len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY):
+                            pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
+                            if pkg != "NCollection":
+                                tk = pkg_to_tk.get(pkg)
+                                if tk and tk not in NANOCCT_CORE_TOOLKITS:
+                                    continue
+                        data = zf.read(n)
+                    elif n.startswith(f"{dist_info_prefix}/") or n == "nanocct/py.typed":
+                        data = zf.read(n)
+                    else:
+                        continue
+                    out_core.writestr(n, data)
+                    core_records.append(_record_line(n, data))
+                rec_name = f"{dist_info_prefix}/RECORD"
+                core_records.append(f"{rec_name},,")
+                out_core.writestr(rec_name, ("\n".join(core_records) + "\n").encode("utf-8"))
+            core_tmp.replace(cached_core)
+
+            # 2. Write lazy STEP addon wheel
+            step_tmp = cached_step.with_suffix(".whl.tmp")
+            step_dist = f"nanocct_step-{version}.dist-info"
+            step_records: List[str] = []
+            with zipfile.ZipFile(step_tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as out_step:
+                for n in names:
+                    if n.endswith(".pyi"):
+                        continue
+                    if n.endswith(".so"):
+                        if n not in step_sos:
+                            continue
+                        data = zf.read(n)
+                    elif n.startswith("nanocct/") and n.endswith(".py"):
+                        parts = n.split("/")
+                        if len(parts) == 2 and parts[1] in TOP_LEVEL_CORE_PY:
+                            continue
+                        pkg = parts[1][:-3] if len(parts) == 2 else parts[1]
+                        if pkg == "NCollection":
+                            continue
+                        tk = pkg_to_tk.get(pkg)
+                        if tk not in NANOCCT_STEP_TOOLKITS:
+                            continue
+                        data = zf.read(n)
+                    else:
+                        continue
+                    out_step.writestr(n, data)
+                    step_records.append(_record_line(n, data))
+
+                step_metadata = (
+                    "Metadata-Version: 2.1\n"
+                    "Name: nanocct-step\n"
+                    f"Version: {version}\n"
+                    "Summary: Lazy-loaded STEP/XCAF toolkits split from nanocct for browser WASM.\n"
+                ).encode("utf-8")
+                step_wheel_bytes = wheel_meta_text.encode("utf-8")
+                for meta_name, meta_bytes in (
+                    (f"{step_dist}/METADATA", step_metadata),
+                    (f"{step_dist}/WHEEL", step_wheel_bytes),
+                ):
+                    out_step.writestr(meta_name, meta_bytes)
+                    step_records.append(_record_line(meta_name, meta_bytes))
+
+                step_rec_name = f"{step_dist}/RECORD"
+                step_records.append(f"{step_rec_name},,")
+                out_step.writestr(step_rec_name, ("\n".join(step_records) + "\n").encode("utf-8"))
+            step_tmp.replace(cached_step)
+
+    wheels_out = out_dir / "wheels"
+    wheels_out.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cached_core, wheels_out / core_name)
+    shutil.copy2(cached_step, wheels_out / step_name)
+
+    core_hash = _short_sha256(wheels_out / core_name)
+    step_hash = _short_sha256(wheels_out / step_name)
+    orig_mb = upstream_whl.stat().st_size / 1048576
+    core_mb = (wheels_out / core_name).stat().st_size / 1048576
+    step_mb = (wheels_out / step_name).stat().st_size / 1048576
+    print(
+        f"• Emitted trimmed WASM wheels: core={core_mb:.1f} MB (was {orig_mb:.1f} MB, "
+        f"-{(1 - core_mb / orig_mb) * 100:.0f}%), lazy STEP addon={step_mb:.1f} MB"
+    )
+    return {
+        "core_wheel": f"./wheels/{core_name}?v={core_hash}",
+        "step_wheel": f"./wheels/{step_name}?v={step_hash}",
+    }
 
 
 def load_default_pyodide_version(runtime_config_path: Path | None = None) -> str:
@@ -915,6 +1248,8 @@ def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use
     runtime_deps = load_pinned_runtime_deps()
     runtime_deps["pyodide"] = load_default_pyodide_version()
 
+    wasm_wheels = build_trimmed_nanocct_wheels(out_dir, runtime_deps)
+
     # Copy shared web frontend
     if not WEB_DIR.is_dir():
         raise FileNotFoundError(f"Missing shared web frontend directory: {WEB_DIR}")
@@ -924,7 +1259,7 @@ def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use
             shutil.copytree(item, target)
         else:
             shutil.copy2(item, target)
-    stamp_worker_runtime_deps(out_dir / "cad-worker.js", runtime_deps)
+    stamp_worker_runtime_deps(out_dir / "cad-worker.js", runtime_deps, wasm_wheels=wasm_wheels)
     stamp_frontend_asset_hashes(out_dir)
 
     if use_cache and cache_dir is not None:
@@ -1034,6 +1369,7 @@ def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use
         "repo_title": "Parametric CAD Showcase",
         "repo_subtitle": "Single-source Python (build123d) models — instant 3D preview & client-side WASM customizer.",
         "runtime_deps": runtime_deps,
+        "wasm_wheels": wasm_wheels,
         "projects": project_cards,
     }
     (out_dir / "manifest.json").write_text(
