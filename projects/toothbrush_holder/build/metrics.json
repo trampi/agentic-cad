@@ -1,0 +1,46 @@
+{
+  "config": {
+    "oralb_diameter": 15.0,
+    "wood_diameter": 12.0,
+    "hole_clearance": 1.0,
+    "holder_height": 62.0,
+    "hole_gap": 6.0,
+    "wall_thickness": 3.0,
+    "top_thickness": 3.2,
+    "base_thickness": 2.8,
+    "spine_thickness": 2.8,
+    "back_clearance": 3.2,
+    "base_extra_depth": 3.0,
+    "outer_u_radius": 6.0,
+    "inner_u_radius": 3.0,
+    "front_corner_radius": 7.0,
+    "drain_diameter": 6.0,
+    "locator_height": 2.2,
+    "locator_wall": 1.8,
+    "spine_window": true,
+    "window_side_margin": 9.0,
+    "window_end_margin": 9.0,
+    "show_brushes": true
+  },
+  "parts": [
+    {
+      "name": "toothbrush_holder",
+      "bbox": {
+        "size_x": 43.0,
+        "size_y": 62.0,
+        "size_z": 29.0,
+        "min_z": 0.0,
+        "max_z": 29.0
+      },
+      "volume_mm3": 9650.8,
+      "estimated_pla_g": 12.0,
+      "bed_flat": true,
+      "top_planar": true,
+      "top_normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}
