@@ -1,6 +1,6 @@
 # Project Specification: Minimal-Filament U-Shaped Toothbrush Holder (`toothbrush_holder`)
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-12-23` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

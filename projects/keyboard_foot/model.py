@@ -399,6 +399,22 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    hw = cfg.width / 2.0
+    h = cfg.height
+    t = cfg.thickness
+    hy = cfg.hinge_radius
+    hz = cfg.hinge_radius
+    return {
+        "width": {"type": "linear", "part": "keyboard_foot", "p1": [-hw, h * 0.5, t], "p2": [hw, h * 0.5, t], "offset": [0.0, 0.0, 5.0]},
+        "height": {"type": "linear", "part": "keyboard_foot", "p1": [hw, 0.0, t], "p2": [hw, h, t], "offset": [6.0, 0.0, 0.0]},
+        "thickness": {"type": "linear", "part": "keyboard_foot", "p1": [hw, h * 0.5, 0.0], "p2": [hw, h * 0.5, t], "offset": [5.0, 0.0, 0.0]},
+        "left_pin_length": {"type": "linear", "part": "keyboard_foot", "p1": [-hw - cfg.left_pin_length, hy, hz], "p2": [-hw, hy, hz], "offset": [0.0, -5.0, 4.0]},
+        "right_pin_length": {"type": "linear", "part": "keyboard_foot", "p1": [hw, hy, hz], "p2": [hw + cfg.right_pin_length, hy, hz], "offset": [0.0, -5.0, 4.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

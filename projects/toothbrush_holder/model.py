@@ -444,6 +444,50 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     return parts
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in upright holder coordinates."""
+    hw = cfg.total_width / 2.0
+    h = cfg.holder_height
+    bt = cfg.base_thickness
+    tt = cfg.top_thickness
+    st = cfg.spine_thickness
+    td = cfg.top_depth
+    bd = cfg.base_depth
+    hy = cfg.hole_center_y
+    ox = cfg.oralb_x
+    wx = cfg.wood_x
+    o_r = cfg.oralb_hole_d / 2.0
+    w_r = cfg.wood_hole_d / 2.0
+    outer_r = min(cfg.outer_u_radius, td - 0.5, h / 2.0 - 0.5)
+    inner_r = min(cfg.inner_u_radius, td - st - 0.5, (h - bt - tt) / 2.0 - 0.5)
+    front_r = min(cfg.front_corner_radius, hw - 0.5, td - st - 1.0)
+    win_w = cfg.spine_window_width
+    win_h = cfg.spine_window_height
+    win_z = bt + (h - bt - tt) / 2.0
+
+    return {
+        "oralb_diameter": {"type": "diameter", "part": "toothbrush_holder", "center": [ox, hy, h], "normal": [0.0, 0.0, 1.0], "radius": cfg.oralb_diameter / 2.0, "offset": [10.0, 8.0, 6.0]},
+        "wood_diameter": {"type": "diameter", "part": "toothbrush_holder", "center": [wx, hy, h], "normal": [0.0, 0.0, 1.0], "radius": cfg.wood_diameter / 2.0, "offset": [-10.0, 8.0, 6.0]},
+        "hole_clearance": {"type": "linear", "part": "toothbrush_holder", "p1": [ox + cfg.oralb_diameter / 2.0, hy, h], "p2": [ox + o_r, hy, h], "offset": [7.0, 6.0, 4.0]},
+        "holder_height": {"type": "linear", "part": "toothbrush_holder", "p1": [hw, 0.0, 0.0], "p2": [hw, 0.0, h], "offset": [10.0, -4.0, 0.0]},
+        "hole_gap": {"type": "linear", "part": "toothbrush_holder", "p1": [wx + w_r, hy, h], "p2": [ox - o_r, hy, h], "offset": [0.0, 0.0, 8.0]},
+        "wall_thickness": {"type": "linear", "part": "toothbrush_holder", "p1": [ox + o_r, hy, h], "p2": [hw, hy, h], "offset": [6.0, 6.0, 4.0]},
+        "top_thickness": {"type": "linear", "part": "toothbrush_holder", "p1": [hw, td / 2.0, h - tt], "p2": [hw, td / 2.0, h], "offset": [8.0, 0.0, 0.0]},
+        "base_thickness": {"type": "linear", "part": "toothbrush_holder", "p1": [hw, bd / 2.0, 0.0], "p2": [hw, bd / 2.0, bt], "offset": [8.0, 0.0, 0.0]},
+        "spine_thickness": {"type": "linear", "part": "toothbrush_holder", "p1": [hw, 0.0, h / 2.0], "p2": [hw, st, h / 2.0], "offset": [8.0, 0.0, 0.0]},
+        "back_clearance": {"type": "linear", "part": "toothbrush_holder", "p1": [ox, st, h], "p2": [ox, hy - cfg.max_hole_d / 2.0, h], "offset": [0.0, 0.0, 8.0]},
+        "base_extra_depth": {"type": "linear", "part": "toothbrush_holder", "p1": [0.0, td, bt], "p2": [0.0, bd, bt], "offset": [0.0, 6.0, 6.0]},
+        "outer_u_radius": {"type": "radius", "part": "toothbrush_holder", "center": [hw, outer_r, outer_r], "edge": [hw, 0.0, outer_r], "normal": [1.0, 0.0, 0.0], "offset": [6.0, -7.0, -6.0]},
+        "inner_u_radius": {"type": "radius", "part": "toothbrush_holder", "center": [hw, st + inner_r, bt + inner_r], "edge": [hw, st, bt + inner_r], "normal": [1.0, 0.0, 0.0], "offset": [6.0, 6.0, 6.0]},
+        "front_corner_radius": {"type": "radius", "part": "toothbrush_holder", "center": [hw - front_r, td - front_r, h], "edge": [hw, td - front_r, h], "normal": [0.0, 0.0, 1.0], "offset": [6.0, 7.0, 3.0]},
+        "drain_diameter": {"type": "diameter", "part": "toothbrush_holder", "center": [ox, hy, bt], "normal": [0.0, 0.0, 1.0], "radius": cfg.drain_diameter / 2.0, "offset": [8.0, 8.0, 5.0]},
+        "locator_height": {"type": "linear", "part": "toothbrush_holder", "p1": [ox + cfg.oralb_locator_id / 2.0 + cfg.locator_wall, hy, bt], "p2": [ox + cfg.oralb_locator_id / 2.0 + cfg.locator_wall, hy, bt + cfg.locator_height], "offset": [8.0, 0.0, 0.0]},
+        "locator_wall": {"type": "linear", "part": "toothbrush_holder", "p1": [ox + cfg.oralb_locator_id / 2.0, hy, bt + cfg.locator_height], "p2": [ox + cfg.oralb_locator_id / 2.0 + cfg.locator_wall, hy, bt + cfg.locator_height], "offset": [6.0, 6.0, 4.0]},
+        "window_side_margin": {"type": "linear", "part": "toothbrush_holder", "p1": [win_w / 2.0, st, win_z], "p2": [hw, st, win_z], "offset": [0.0, 8.0, 0.0]},
+        "window_end_margin": {"type": "linear", "part": "toothbrush_holder", "p1": [0.0, st, win_z + win_h / 2.0], "p2": [0.0, st, h - tt], "offset": [8.0, 8.0, 0.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

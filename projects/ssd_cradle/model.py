@@ -656,6 +656,59 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local cradle coordinates."""
+    wt = cfg.wall_thickness
+    bt = cfg.base_thickness
+    pwt = cfg.pocket_wall_thickness
+    ch_w = cfg.channel_width
+    spine_x = cfg.spine_inner_x
+    wall_out = cfg.inner_wall_outer_x
+    z_top = cfg.total_height
+    y_cradle = cfg.cradle_length
+    y_tray = cfg.tray_length
+    rim_z = bt + cfg.pocket_rim_height
+    pi_x0 = cfg.pi_x_min
+    pi_x1 = pi_x0 + cfg.pi_outer_x
+    bb_x0 = cfg.bb_x_min
+    bb_x1 = bb_x0 + cfg.bb_outer_x
+    bb_y0 = cfg.bb_start_y
+    bb_y1 = bb_y0 + cfg.bb_outer_y
+    r_out = min(cfg.corner_radius, cfg.bb_outer_x * 0.2, y_tray * 0.1)
+    ssd_y0 = cfg.ssd_guide_start_y
+    ssd_x0 = spine_x - cfg.ssd_spine_gap - cfg.ssd_slot_width
+
+    return {
+        "sled_width": {"type": "linear", "part": "ssd_cradle", "p1": [wt + cfg.clearance, y_cradle * 0.4, z_top], "p2": [wt + cfg.clearance + cfg.sled_width, y_cradle * 0.4, z_top], "offset": [0.0, 0.0, 10.0]},
+        "clearance": {"type": "linear", "part": "ssd_cradle", "p1": [wt, y_cradle * 0.4, z_top], "p2": [wt + cfg.clearance, y_cradle * 0.4, z_top], "offset": [-8.0, 0.0, 8.0]},
+        "cradle_length": {"type": "linear", "part": "ssd_cradle", "p1": [0.0, 0.0, z_top], "p2": [0.0, y_cradle, z_top], "offset": [-14.0, 0.0, 0.0]},
+        "metal_frame_length": {"type": "linear", "part": "ssd_cradle", "p1": [spine_x, cfg.rear_wall_len, z_top], "p2": [spine_x, ssd_y0, z_top], "offset": [0.0, 0.0, 12.0]},
+        "base_thickness": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x1, bb_y1, 0.0], "p2": [bb_x1, bb_y1, bt], "offset": [10.0, 0.0, 0.0]},
+        "wall_height": {"type": "linear", "part": "ssd_cradle", "p1": [0.0, y_cradle * 0.5, bt], "p2": [0.0, y_cradle * 0.5, z_top], "offset": [-12.0, 0.0, 0.0]},
+        "wall_thickness": {"type": "linear", "part": "ssd_cradle", "p1": [0.0, y_cradle * 0.5, z_top], "p2": [wt, y_cradle * 0.5, z_top], "offset": [-8.0, 0.0, 8.0]},
+        "front_stop_height": {"type": "linear", "part": "ssd_cradle", "p1": [wt + ch_w / 2.0, y_cradle, bt], "p2": [wt + ch_w / 2.0, y_cradle, bt + cfg.front_stop_height], "offset": [0.0, 12.0, 0.0]},
+        "rear_lip_height": {"type": "linear", "part": "ssd_cradle", "p1": [wt + ch_w / 2.0, 0.0, bt], "p2": [wt + ch_w / 2.0, 0.0, bt + cfg.rear_lip_height], "offset": [0.0, -12.0, 0.0]},
+        "lead_in_chamfer": {"type": "linear", "part": "ssd_cradle", "p1": [wt, y_cradle * 0.5, z_top], "p2": [wt + min(cfg.lead_in_chamfer, wt * 0.45), y_cradle * 0.5, z_top], "offset": [0.0, 8.0, 8.0]},
+        "corner_radius": {"type": "radius", "part": "ssd_cradle", "center": [bb_x1 - r_out, bb_y1 - r_out, bt], "edge": [bb_x1, bb_y1 - r_out, bt], "normal": [0.0, 0.0, 1.0], "offset": [8.0, 8.0, 5.0]},
+        "pi_cable_gap": {"type": "linear", "part": "ssd_cradle", "p1": [wall_out, cfg.pi_outer_y * 0.5, bt], "p2": [pi_x0, cfg.pi_outer_y * 0.5, bt], "offset": [0.0, 0.0, 12.0]},
+        "gusset_height": {"type": "linear", "part": "ssd_cradle", "p1": [wall_out, y_cradle * 0.5, bt], "p2": [wall_out, y_cradle * 0.5, bt + cfg.gusset_height], "offset": [10.0, 0.0, 0.0]},
+        "gusset_thickness": {"type": "linear", "part": "ssd_cradle", "p1": [wall_out + 4.0, y_cradle * 0.5 - cfg.gusset_thickness / 2.0, bt + 6.0], "p2": [wall_out + 4.0, y_cradle * 0.5 + cfg.gusset_thickness / 2.0, bt + 6.0], "offset": [8.0, 0.0, 8.0]},
+        "ssd_thickness": {"type": "linear", "part": "ssd_cradle", "p1": [ssd_x0 + cfg.clearance, ssd_y0 + 10.0, bt + cfg.ssd_support_height], "p2": [ssd_x0 + cfg.clearance + cfg.ssd_thickness, ssd_y0 + 10.0, bt + cfg.ssd_support_height], "offset": [0.0, 0.0, 10.0]},
+        "ssd_spine_gap": {"type": "linear", "part": "ssd_cradle", "p1": [spine_x - cfg.ssd_spine_gap, ssd_y0 + 10.0, bt + cfg.ssd_support_height], "p2": [spine_x, ssd_y0 + 10.0, bt + cfg.ssd_support_height], "offset": [8.0, 0.0, 10.0]},
+        "ssd_support_height": {"type": "linear", "part": "ssd_cradle", "p1": [ssd_x0, ssd_y0 + 10.0, bt], "p2": [ssd_x0, ssd_y0 + 10.0, bt + cfg.ssd_support_height], "offset": [-8.0, 0.0, 0.0]},
+        "pi_length": {"type": "linear", "part": "ssd_cradle", "p1": [pi_x0 + pwt + cfg.pi_inner_x / 2.0, 0.0, rim_z], "p2": [pi_x0 + pwt + cfg.pi_inner_x / 2.0, cfg.pi_length, rim_z], "offset": [0.0, 0.0, 12.0]},
+        "pi_width": {"type": "linear", "part": "ssd_cradle", "p1": [pi_x0 + pwt, cfg.pi_inner_y * 0.5, rim_z], "p2": [pi_x0 + pwt + cfg.pi_width, cfg.pi_inner_y * 0.5, rim_z], "offset": [0.0, 0.0, 12.0]},
+        "pi_clearance": {"type": "linear", "part": "ssd_cradle", "p1": [pi_x0 + pwt, cfg.pi_inner_y * 0.5, rim_z], "p2": [pi_x0 + pwt + cfg.pi_clearance, cfg.pi_inner_y * 0.5, rim_z], "offset": [-8.0, 0.0, 8.0]},
+        "breadboard_length": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x0 + pwt, bb_y0 + pwt + cfg.bb_inner_y * 0.5, rim_z], "p2": [bb_x0 + pwt + cfg.breadboard_length, bb_y0 + pwt + cfg.bb_inner_y * 0.5, rim_z], "offset": [0.0, 0.0, 12.0]},
+        "breadboard_width": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x0 + pwt + cfg.bb_inner_x * 0.5, bb_y0 + pwt, rim_z], "p2": [bb_x0 + pwt + cfg.bb_inner_x * 0.5, bb_y0 + pwt + cfg.breadboard_width, rim_z], "offset": [0.0, 0.0, 12.0]},
+        "breadboard_clearance": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x0 + pwt, bb_y0 + pwt + cfg.bb_inner_y * 0.5, rim_z], "p2": [bb_x0 + pwt + cfg.breadboard_clearance, bb_y0 + pwt + cfg.bb_inner_y * 0.5, rim_z], "offset": [-8.0, 0.0, 8.0]},
+        "bb_ssd_margin": {"type": "linear", "part": "ssd_cradle", "p1": [wall_out, bb_y0 + cfg.bb_outer_y * 0.5, bt], "p2": [bb_x0, bb_y0 + cfg.bb_outer_y * 0.5, bt], "offset": [0.0, 0.0, 12.0]},
+        "pi_bb_gap": {"type": "linear", "part": "ssd_cradle", "p1": [pi_x0 + cfg.pi_outer_x * 0.5, cfg.pi_outer_y, bt], "p2": [pi_x0 + cfg.pi_outer_x * 0.5, bb_y0, bt], "offset": [0.0, 0.0, 12.0]},
+        "pocket_rim_height": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x1, bb_y0 + cfg.bb_outer_y * 0.5, bt], "p2": [bb_x1, bb_y0 + cfg.bb_outer_y * 0.5, rim_z], "offset": [10.0, 0.0, 0.0]},
+        "pocket_wall_thickness": {"type": "linear", "part": "ssd_cradle", "p1": [bb_x1 - pwt, bb_y0 + cfg.bb_outer_y * 0.5, rim_z], "p2": [bb_x1, bb_y0 + cfg.bb_outer_y * 0.5, rim_z], "offset": [8.0, 0.0, 6.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

@@ -1,6 +1,6 @@
 # Project Specification: Sliding Box
 
-> **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
+> **Created**: `2026-12-22` · **Living Specification**: Keep this document synchronized with all user requirements, parametric dimensions, design constraints, and verification criteria before and after every CAD iteration.
 
 ---
 

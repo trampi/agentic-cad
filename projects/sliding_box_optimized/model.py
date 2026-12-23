@@ -584,6 +584,42 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     return parts
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    hw = cfg.ext_width / 2.0
+    hd = cfg.ext_depth / 2.0
+    h = cfg.ext_height
+    wt = cfg.wall_thickness
+    ft = cfg.floor_thickness
+    r_eff = cfg.eff_radius
+    if cfg.is_internal:
+        w_p1 = [-hw + wt, -hd + wt, h - cfg.lid_height]
+        w_p2 = [hw - wt, -hd + wt, h - cfg.lid_height]
+        d_p1 = [hw - wt, -hd + wt, h - cfg.lid_height]
+        d_p2 = [hw - wt, hd - wt, h - cfg.lid_height]
+        h_p1 = [0.0, 0.0, ft]
+        h_p2 = [0.0, 0.0, h - cfg.lid_height]
+    else:
+        w_p1 = [-hw, -hd, h]
+        w_p2 = [hw, -hd, h]
+        d_p1 = [hw, -hd, h]
+        d_p2 = [hw, hd, h]
+        h_p1 = [hw, -hd, 0.0]
+        h_p2 = [hw, -hd, h]
+
+    return {
+        "width": {"type": "linear", "part": "box", "p1": w_p1, "p2": w_p2, "offset": [0.0, -9.0, 0.0]},
+        "depth": {"type": "linear", "part": "box", "p1": d_p1, "p2": d_p2, "offset": [9.0, 0.0, 0.0]},
+        "height": {"type": "linear", "part": "box", "p1": h_p1, "p2": h_p2, "offset": [9.0, -6.0, 0.0]},
+        "radius": {"type": "radius", "part": "box", "center": [hw - r_eff, hd - r_eff, h], "edge": [hw, hd - r_eff, h], "normal": [0.0, 0.0, 1.0], "offset": [7.0, 7.0, 4.0]},
+        "wall_thickness": {"type": "linear", "part": "box", "p1": [hw - wt, 0.0, h], "p2": [hw, 0.0, h], "offset": [6.0, 0.0, 5.0]},
+        "floor_thickness": {"type": "linear", "part": "box", "p1": [0.0, 0.0, 0.0], "p2": [0.0, 0.0, ft], "offset": [10.0, 0.0, 0.0]},
+        "lid_thickness": {"type": "linear", "part": "lid", "p1": [cfg.lid_width / 2.0, -cfg.lid_depth / 2.0, 0.0], "p2": [cfg.lid_width / 2.0, -cfg.lid_depth / 2.0, max(0.2, cfg.lid_height - cfg.tolerance)], "offset": [8.0, -6.0, 0.0]},
+        "inner_fillet": {"type": "radius", "part": "box", "center": [hw - wt - cfg.eff_inner_fillet, 0.0, ft + cfg.eff_inner_fillet], "edge": [hw - wt, 0.0, ft + cfg.eff_inner_fillet], "normal": [0.0, 1.0, 0.0], "offset": [-6.0, 6.0, 6.0]},
+        "tolerance": {"type": "linear", "part": "box", "p1": [hw - wt - cfg.tolerance, -hd, h - cfg.lid_height], "p2": [hw - wt, -hd, h - cfg.lid_height], "offset": [6.0, -8.0, 4.0]},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

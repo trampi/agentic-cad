@@ -195,6 +195,30 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     ]
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local part coordinates."""
+    w_wall = cfg.wall_thickness
+    w_in = cfg.window_width
+    y_top = w_wall + cfg.clip_depth
+    x_right = 2.0 * w_wall + w_in
+    r_out = cfg.hook_od / 2.0
+    cy = y_top - r_out * 0.5
+    cx = w_wall - r_out
+    h = cfg.height
+
+    return {
+        "window_width": {"type": "linear", "part": "window_clip", "p1": [w_wall, w_wall + 4.0, h], "p2": [w_wall + w_in, w_wall + 4.0, h], "offset": [0.0, -7.0, 4.0]},
+        "mouth_pinch": {"type": "linear", "part": "window_clip", "p1": [w_wall + w_in - cfg.mouth_pinch, y_top, h], "p2": [w_wall + w_in, y_top, h], "offset": [0.0, 6.0, 4.0]},
+        "clip_depth": {"type": "linear", "part": "window_clip", "p1": [x_right, w_wall, h], "p2": [x_right, y_top, h], "offset": [6.0, 0.0, 0.0]},
+        "wall_thickness": {"type": "linear", "part": "window_clip", "p1": [w_wall + w_in, w_wall + cfg.clip_depth * 0.5, h], "p2": [x_right, w_wall + cfg.clip_depth * 0.5, h], "offset": [6.0, 0.0, 4.0]},
+        "height": {"type": "linear", "part": "window_clip", "p1": [x_right, 0.0, 0.0], "p2": [x_right, 0.0, h], "offset": [6.0, -4.0, 0.0]},
+        "hook_od": {"type": "diameter", "part": "window_clip", "center": [cx, cy, cfg.hook_height], "normal": [0.0, 0.0, 1.0], "radius": r_out, "offset": [-8.0, 8.0, 5.0]},
+        "hook_wall": {"type": "linear", "part": "window_clip", "p1": [cx, cy + max(1.0, r_out - w_wall), cfg.hook_height], "p2": [cx, cy + r_out, cfg.hook_height], "offset": [-6.0, 6.0, 4.0]},
+        "hook_height": {"type": "linear", "part": "window_clip", "p1": [cx - r_out, cy, 0.0], "p2": [cx - r_out, cy, cfg.hook_height], "offset": [-6.0, 0.0, 0.0]},
+        "hook_sweep_deg": {"type": "angle", "part": "window_clip", "origin": [cx, cy, cfg.hook_height], "axis": [0.0, 0.0, 1.0], "start_vec": [1.0, 0.0, 0.0], "angle_deg": cfg.hook_sweep_deg},
+    }
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

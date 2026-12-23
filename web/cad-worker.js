@@ -767,7 +767,9 @@ def build_model_payload(params_json, tolerance=0.2, angular_tolerance=0.3):
         p_metrics_ms = 0.0
         if item.get("printable", True) and hasattr(model, "analyze_part_geometry"):
             t_met0 = time.perf_counter()
-            metrics.append(model.analyze_part_geometry(item["name"], shape))
+            m = model.analyze_part_geometry(item["name"], shape)
+            m.setdefault("area_mm2", round(float(shape.area), 1))
+            metrics.append(m)
             p_metrics_ms = (time.perf_counter() - t_met0) * 1000.0
             metrics_total_ms += p_metrics_ms
 
@@ -790,9 +792,17 @@ def build_model_payload(params_json, tolerance=0.2, angular_tolerance=0.3):
         "parts": part_timings,
     }
 
+    dimensions = {}
+    if hasattr(model, "build_web_dimensions"):
+        try:
+            dimensions = model.build_web_dimensions(cfg) or {}
+        except Exception:
+            dimensions = {}
+
     return {
         "parts": part_outputs,
         "metrics_json": json.dumps(metrics),
+        "dimensions_json": json.dumps(dimensions),
         "timings_json": json.dumps(timings),
     }
 
@@ -1338,8 +1348,10 @@ async function handleMessage(msg) {
 
       const pyParts = pyResult.get("parts");
       const metricsJson = takeJsValue(pyResult.get("metrics_json"));
+      const dimensionsJson = takeJsValue(pyResult.get("dimensions_json"));
       const timingsJson = takeJsValue(pyResult.get("timings_json"));
       const timings = timingsJson ? JSON.parse(timingsJson) : null;
+      const dimensions = dimensionsJson ? JSON.parse(dimensionsJson) : null;
 
       const tMarshal0 = performance.now();
       const jsParts = [];
@@ -1393,6 +1405,7 @@ async function handleMessage(msg) {
           slug: msg.slug,
           parts: jsParts,
           metrics: JSON.parse(metricsJson),
+          dimensions,
           timings,
           elapsedMs,
           versions: kernelMeta,

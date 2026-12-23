@@ -26,9 +26,18 @@ pip install -r requirements.txt
 - [`scripts/build_site.py`](scripts/build_site.py): Static site builder emitting `_site/` for local preview (`--serve`) or GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 - [`scripts/test_web_ui.py`](scripts/test_web_ui.py): Automated worker contract & Playwright headless Chromium E2E test verifying live WASM slider rebuilds and `CacheStorage` reloads.
 - [`.agents/skills/new-project/SKILL.md`](.agents/skills/new-project/SKILL.md): Skill for scaffolding and implementing new CAD projects from `template/`.
-- `projects/`: Individual parametric CAD projects:
-  - [`projects/hose_hook/`](projects/hose_hook/): Reference project — Universal Wall Mount & Quick-Release Hose Hook (`wall_mount`, `hose_hook`, `assembly`).
-  - [`projects/remote_stand/`](projects/remote_stand/): Sculptural 4-slot couch-table stand for Light, Fire TV, LG, and Bose 3-2-1 remotes (`remote_stand`, `assembly`).
+- `projects/`: Individual parametric CAD projects (newest first):
+  - [`projects/toothbrush_holder/`](projects/toothbrush_holder/): Minimal-filament U-shaped holder for two upright toothbrushes.
+  - [`projects/sliding_box_optimized/`](projects/sliding_box_optimized/): Lightweight low-infill sliding dovetail storage box with slim lid.
+  - [`projects/sliding_box/`](projects/sliding_box/): Stackable sliding dovetail box (hidden reference superseded by `sliding_box_optimized`).
+  - [`projects/hsw_ruler_pocket/`](projects/hsw_ruler_pocket/): Support-free HSW dual folding-ruler pocket and inserts.
+  - [`projects/hsw_cycling_shelf/`](projects/hsw_cycling_shelf/): Friction-fit honeycomb shelf for HSW cycling helmet hangers.
+  - [`projects/ssd_cradle/`](projects/ssd_cradle/): Vertical 3.5"/2.5" SSD cradle with Pi 3B and breadboard tray.
+  - [`projects/window_hook/`](projects/window_hook/): U-shaped spring-clip decoration hook for 17 mm window frames.
+  - [`projects/floor_cable_channel/`](projects/floor_cable_channel/): Low-profile segmented floor cable cover with dovetail joints.
+  - [`projects/keyboard_foot/`](projects/keyboard_foot/): Parametric replacement flip-out keyboard tilt foot.
+  - [`projects/remote_stand/`](projects/remote_stand/): Sculptural 4-slot stepped couch-table remote stand.
+  - [`projects/hose_hook/`](projects/hose_hook/): Reference project — universal wall mount and quick-release hose hook.
 
 ---
 

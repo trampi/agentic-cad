@@ -42,12 +42,14 @@ Ensure `generate.sh` and `clean.sh` remain generic wrappers (do not hardcode pro
 ## Step 3: Write Initial `SPEC.md` and `README.md`
 
 1. Populate `projects/<project_slug>/SPEC.md` using the declarative structure from `template/SPEC.md`:
+   - Set today's creation date in `> **Created**: \`YYYY-MM-DD\`` (drives default newest-first gallery sorting).
    - **Overview & Purpose**
    - **Parts & Assembly Architecture** (part names, output `.stl`/`.step` files, roles)
    - **Parametric Dimensions & Configuration** (every `Config` field, default value, CLI flag, and `@property` derivation)
    - **Functional & FDM Printability Constraints**
    - **Verification & Acceptance Criteria** (expected bounding boxes, `bed_flat == true`, overhang/clearance targets)
 2. Update `projects/<project_slug>/README.md` with the project title, feature summary, and `./generate.sh` examples using the project's actual `--part` names and parameter flags.
+3. Add a concise one-line entry for the new project to the root `README.md` `projects/` list. Keep the root `README.md` lightweight (link + short summary only; keep detailed docs in the project's own `README.md` and `SPEC.md`).
 
 ---
 
@@ -57,7 +59,7 @@ Implement the project in `model.py` following the `build123d` standards in `AGEN
 
 - Define primary dimensions on the `Config` dataclass (annotating web-customizable fields with `field(metadata={"label": ..., "min": ..., "max": ..., "step": ..., "unit": ..., "group": ...})` or `"choices"`) and derived geometry as `@property` methods.
 - Build parts using 2D-before-3D BREP workflows (`BuildPart` $\rightarrow$ `BuildSketch` $\rightarrow$ `extrude` / `loft` / `revolve`), native holes (`Hole`, `CounterSinkHole`), and `split()` instead of OpenSCAD-style CSG cutting boxes.
-- Keep `build_web_parts(cfg)`, `analyze_part_geometry`, `print_metrics_report` (customized with project-specific fit/overhang checks), and the OpenSCAD + lazy-imported Pillow rendering pipeline intact so both CLI builds and the static `web/` customizer work out of the box.
+- Keep `build_web_parts(cfg)`, `build_web_dimensions(cfg)` (pure-Python hover-slider 3D dimension callouts in each part's local coordinate frame), `analyze_part_geometry`, `print_metrics_report` (customized with project-specific fit/overhang checks), and the OpenSCAD + lazy-imported Pillow rendering pipeline intact so both CLI builds and the static `web/` customizer work out of the box.
 - For multi-part assemblies, export each printable part as its own `.stl` and `.step`, and use `copy.copy(part).move(...)` inside `Compound(...)` for `build/assembly.step` plus `assembly` / `exploded` preview renders.
 - Expose `--part` choices and key dimension overrides on `argparse`.
 

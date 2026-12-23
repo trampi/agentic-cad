@@ -474,6 +474,57 @@ def build_web_parts(cfg: Config) -> List[Dict[str, Any]]:
     return parts
 
 
+def build_web_dimensions(cfg: Config) -> Dict[str, Dict[str, Any]]:
+    """Return one representative 3D dimension callout per Config slider in local stand coordinates."""
+    geom = _compute_cradle_geometry(cfg)
+    slot_origins = geom["slot_origins"]
+    backrest_tops = geom["backrest_tops"]
+    y_total = geom["y_total"]
+    z_max = geom["z_max"]
+    rad = math.radians(cfg.tilt_angle)
+    u_y, u_z = math.sin(rad), math.cos(rad)
+    t_y, t_z = math.cos(rad), -math.sin(rad)
+
+    tws = cfg.tier_widths
+    ws = cfg.slot_widths
+    bs = cfg.slot_backrests
+    dims: Dict[str, Dict[str, Any]] = {}
+    for i in range(4):
+        idx = i + 1
+        by, bz = slot_origins[i]
+        ty, tz = backrest_tops[i]
+        hw = tws[i] / 2.0
+        dims[f"tier{idx}_width"] = {
+            "type": "linear",
+            "part": "remote_stand",
+            "p1": [-hw, ty, tz],
+            "p2": [hw, ty, tz],
+            "offset": [0.0, 0.0, 12.0],
+        }
+        dims[f"slot{idx}_width"] = {
+            "type": "linear",
+            "part": "remote_stand",
+            "p1": [0.0, by - ws[i] * t_y, bz - ws[i] * t_z],
+            "p2": [0.0, by, bz],
+            "offset": [hw + 12.0, 0.0, 6.0],
+        }
+        dims[f"slot{idx}_backrest"] = {
+            "type": "linear",
+            "part": "remote_stand",
+            "p1": [hw, by, bz],
+            "p2": [hw, by + bs[i] * u_y, bz + bs[i] * u_z],
+            "offset": [12.0, 0.0, 6.0],
+        }
+
+    r_eff = min(cfg.corner_radius, tws[3] / 2.0 - 1.0, 20.0)
+    dims["corner_radius"] = {"type": "radius", "part": "remote_stand", "center": [tws[3] / 2.0 - r_eff, y_total - r_eff, 0.0], "edge": [tws[3] / 2.0, y_total - r_eff, 0.0], "normal": [0.0, 0.0, 1.0], "offset": [10.0, 10.0, 8.0]}
+    dims["tilt_angle"] = {"type": "angle", "part": "remote_stand", "origin": [tws[0] / 2.0, slot_origins[0][0], slot_origins[0][1]], "axis": [-1.0, 0.0, 0.0], "start_vec": [0.0, 0.0, 1.0], "angle_deg": cfg.tilt_angle}
+    dims["tier_step"] = {"type": "linear", "part": "remote_stand", "p1": [tws[1] / 2.0, slot_origins[1][0], slot_origins[0][1]], "p2": [tws[1] / 2.0, slot_origins[1][0], slot_origins[1][1]], "offset": [16.0, 0.0, 0.0]}
+    dims["rail_width"] = {"type": "linear", "part": "remote_stand", "p1": [tws[3] / 2.0 - cfg.rail_width, backrest_tops[3][0], z_max - 0.35], "p2": [tws[3] / 2.0, backrest_tops[3][0], z_max - 0.35], "offset": [0.0, 8.0, 10.0]}
+    dims["cutout_floor_z"] = {"type": "linear", "part": "remote_stand", "p1": [0.0, slot_origins[0][0], 0.0], "p2": [0.0, slot_origins[0][0], cfg.cutout_floor_z], "offset": [0.0, -14.0, 0.0]}
+    return dims
+
+
 # ====================================================================
 # SANITY CHECKS & GEOMETRIC METRICS (AGENTIC FEEDBACK)
 # ====================================================================

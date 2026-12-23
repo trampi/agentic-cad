@@ -46,8 +46,10 @@ PHOTO_THUMB_PX = 640
 
 
 def _clean_markdown_text(text: str) -> str:
-    """Strip basic markdown links, inline code, and LaTeX degrees for UI display."""
+    """Strip basic markdown links, bold/italic markers, inline code, and LaTeX degrees for UI display."""
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"\*([^*]+)\*", r"\1", text)
     text = re.sub(r"\$([0-9.]+)\^\\circ\$", r"\1°", text)
     text = text.replace("`", "")
     text = re.sub(r"\s+", " ", text).strip()
@@ -55,10 +57,20 @@ def _clean_markdown_text(text: str) -> str:
 
 
 def extract_project_docs(project_dir: Path) -> Dict[str, str]:
-    """Extract display title and short summary from README.md (or SPEC.md fallback)."""
+    """Extract display title, short summary, and creation date from README.md / SPEC.md."""
     slug = project_dir.name
     title = slug.replace("_", " ").title()
     summary = "Parametric build123d CAD project."
+    created_at = ""
+
+    spec_path = project_dir / "SPEC.md"
+    if spec_path.is_file():
+        m_date = re.search(
+            r"\*\*Created\*\*:\s*`?(\d{4}-\d{2}-\d{2})`?",
+            spec_path.read_text(encoding="utf-8"),
+        )
+        if m_date:
+            created_at = m_date.group(1)
 
     for doc_name in ("README.md", "SPEC.md"):
         doc_path = project_dir / doc_name
@@ -88,7 +100,153 @@ def extract_project_docs(project_dir: Path) -> Dict[str, str]:
         if summary:
             break
 
-    return {"title": title, "summary": summary}
+    return {"title": title, "summary": summary, "created_at": created_at}
+
+
+def estimate_print_metrics(metrics: List[Dict[str, Any]], density_g_cm3: float = 1.24) -> Dict[str, Any]:
+    """Estimate realistic FDM filament usage & print time (15% rectilinear infill, 2 perimeters, 0.2 mm layers)."""
+    total_grams = 0.0
+    total_seconds = 0.0
+    has_volume = False
+
+    for m in metrics:
+        vol = max(0.0, float(m.get("volume_mm3", 0.0) or 0.0))
+        if vol <= 0.0:
+            continue
+        has_volume = True
+        b = m.get("bbox") or {}
+        dx = max(0.0, float(b.get("size_x", 0.0) or 0.0))
+        dy = max(0.0, float(b.get("size_y", 0.0) or 0.0))
+        dz = max(0.0, float(b.get("size_z", 0.0) or 0.0))
+        area = float(m.get("area_mm2", 0.0) or 0.0)
+        if area <= 0.0:
+            area = 2.0 * (dx * dy + dy * dz + dx * dz)
+
+        v_shell = min(vol, 0.85 * area * 0.84)
+        v_infill = 0.15 * max(0.0, vol - v_shell)
+        v_extruded = v_shell + v_infill
+        total_grams += (v_extruded / 1000.0) * density_g_cm3
+        total_seconds += (v_shell / 5.5) + (v_infill / 9.0) + (dz / 0.2) * 0.45
+
+    total_minutes = int(round((total_seconds + 240.0) / 60.0)) if has_volume else 0
+    return {
+        "est_grams": round(total_grams, 1),
+        "est_minutes": total_minutes,
+    }
+
+
+def _truncate_recipe_text(text: str, max_len: int = 130) -> str:
+    cleaned = _clean_markdown_text(text)
+    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"\*([^*]+)\*", r"\1", cleaned)
+    if len(cleaned) <= max_len:
+        return cleaned
+    clipped = cleaned[: max_len - 1].rsplit(" ", 1)[0].rstrip(",;:")
+    return f"{clipped}…"
+
+
+def extract_print_recipe(project_dir: Path, metrics: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Parse print settings & required hardware notes from SPEC.md with clean fallbacks."""
+    spec_path = project_dir / "SPEC.md"
+    text = spec_path.read_text(encoding="utf-8") if spec_path.is_file() else ""
+    lower = text.lower()
+
+    # Supports
+    if "optional support" in lower or "optional tree/" in lower or re.search(r"support\s*\(optional\)", lower):
+        supports = "None / optional on small overhangs"
+    elif "support-free" in lower or "zero unsupported overhang" in lower or "zero supports" in lower or "requiring zero supports" in lower:
+        supports = "None (support-free ≤ 45°)"
+    else:
+        supports = "None (verify overhangs ≤ 45°)"
+
+    # Orientation
+    orientation = "Flat on Z = 0"
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if re.search(r"(Print-Bed Adhesion|Print Orientation)", s, re.IGNORECASE) and ":" in s:
+            val = s.split(":", 1)[1].strip()
+            if val:
+                orientation = _truncate_recipe_text(val, 130)
+                break
+
+    # Material
+    if "wood-filled pla" in lower:
+        material = "Wood-filled PLA"
+    elif "petg" in lower and "pla" in lower:
+        material = "PLA / PETG"
+    elif "petg" in lower:
+        material = "PETG"
+    elif "asa" in lower:
+        material = "ASA"
+    elif "pla" in lower:
+        material = "PLA"
+    else:
+        material = "PLA / PETG"
+
+    # Layer height
+    m_layer = re.search(r"`?(0\.\d{2}(?:\s*[–-]\s*0\.\d{2})?\s*mm)`?\s*(?:FDM\s*)?layer\s+height", text, re.IGNORECASE)
+    if m_layer:
+        layer_height = re.sub(r"\s+", " ", m_layer.group(1)).strip()
+    elif "0.2 mm" in lower or "0.20 mm" in lower:
+        layer_height = "0.20 mm"
+    else:
+        layer_height = "0.20 mm"
+
+    # Infill & walls
+    if "lightning" in lower and "infill" in lower:
+        infill_walls = "Lightning infill 5–10%, 2 wall loops"
+    elif "3–4 wall loops" in lower:
+        infill_walls = "3–4 wall loops, minimal infill"
+    elif "solid perimeters" in lower or "solid shells" in lower or "zero-infill" in lower or "zero infill" in lower:
+        infill_walls = "Solid perimeters (0.4 mm nozzle, low infill)"
+    else:
+        infill_walls = "15% rectilinear, 2 perimeters"
+
+    # Hardware / mounting extras
+    hardware: List[str] = []
+    if re.search(r"\b2\s*(?:recessed\s+|×\s*|x\s*)?m4\s+countersunk", lower) or ("m4 countersunk" in lower and "two" in lower):
+        hardware.append("2× M4 countersunk screws")
+    elif re.search(r"\bm([23456])\s+(?:countersunk|screw|bolt|nut)", lower):
+        m_sc = re.search(r"\bm([23456])\s+(countersunk|screw|bolt|nut)", lower)
+        if m_sc:
+            hardware.append(f"M{m_sc.group(1)} {m_sc.group(2)}s")
+    if "heat-set insert" in lower or "brass insert" in lower:
+        hardware.append("Heat-set inserts")
+    if "magnet" in lower:
+        hardware.append("Magnets")
+    if "washi" in lower and "double-sided" in lower:
+        hardware.append("Washi + double-sided tape")
+    elif "double-sided" in lower and "tape" in lower:
+        hardware.append("Double-sided tape")
+    if "helmet hanger" in lower or ("helmet" in lower and "hanger" in lower):
+        hardware.append("HSW cycling helmet hanger")
+    elif "honeycomb storage wall" in lower or "rostap" in lower:
+        hardware.append("Honeycomb Storage Wall (HSW)")
+    if not hardware:
+        hardware.append("None (print-only)")
+
+    # Key mating clearance
+    clearance = ""
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if s.startswith("|") and any(k in s.lower() for k in ("sliding clearance", "sliding tolerance", "dovetail clearance", "friction clearance", "prong clearance", "hole clearance", "slip-fit clearance", "pocket clearance")):
+            cols = [c.strip() for c in s.strip("|").split("|")]
+            if len(cols) >= 3:
+                label = _clean_markdown_text(cols[0])
+                val = _clean_markdown_text(cols[2])
+                if val and val != "—":
+                    clearance = f"{val} {label.lower()}"
+                    break
+
+    return {
+        "supports": supports,
+        "orientation": orientation,
+        "material": material,
+        "layer_height": layer_height,
+        "infill_walls": infill_walls,
+        "hardware": hardware,
+        "clearance": clearance,
+    }
 
 
 def load_project_module(model_path: Path):
@@ -580,16 +738,20 @@ def _build_card_from_manifest(slug: str, docs: Dict[str, str], thumb_rel: str, p
     metrics = geom_meta["metrics"]
     printable_count = sum(1 for p in part_metas if p["printable"])
     total_vol_cm3 = round(sum(m.get("volume_mm3", 0.0) for m in metrics) / 1000.0, 1)
+    est = estimate_print_metrics(metrics)
     primary_bbox = metrics[0]["bbox"] if metrics else {}
     return {
         "slug": slug,
         "title": docs["title"],
         "summary": docs["summary"],
+        "created_at": docs.get("created_at", ""),
         "thumb": thumb_rel,
         "photos": photos,
         "printable_parts": printable_count,
         "param_count": len(geom_meta["schema"]),
         "volume_cm3": total_vol_cm3,
+        "est_grams": est["est_grams"],
+        "est_minutes": est["est_minutes"],
         "bbox": primary_bbox,
     }
 
@@ -613,10 +775,12 @@ def _write_project_metadata(project_dir: Path, proj_out: Path, geom_meta: Dict[s
     photos = discover_and_bundle_photos(project_dir, proj_out)
 
     thumb_rel = f"projects/{slug}/thumb.png"
+    print_recipe = extract_print_recipe(project_dir, geom_meta["metrics"])
     project_manifest = {
         "slug": slug,
         "title": docs["title"],
         "summary": docs["summary"],
+        "created_at": docs.get("created_at", ""),
         "has_spec": has_spec,
         "thumb": thumb_rel,
         "photos": photos,
@@ -626,6 +790,8 @@ def _write_project_metadata(project_dir: Path, proj_out: Path, geom_meta: Dict[s
         "default_config": geom_meta["default_config"],
         "parts": geom_meta["parts"],
         "metrics": geom_meta["metrics"],
+        "param_dimensions": geom_meta.get("param_dimensions", {}),
+        "print_recipe": print_recipe,
         "extra_deps": geom_meta["extra_deps"],
     }
     (proj_out / "manifest.json").write_text(
@@ -652,7 +818,15 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Tuple[Dict[str, An
     if hasattr(module, "analyze_part_geometry"):
         for item in parts:
             if item.get("printable", True):
-                metrics.append(module.analyze_part_geometry(item["name"], item["shape"]))
+                m = module.analyze_part_geometry(item["name"], item["shape"])
+                m.setdefault("area_mm2", round(float(item["shape"].area), 1))
+                metrics.append(m)
+
+    param_dimensions = (
+        module.build_web_dimensions(cfg)
+        if hasattr(module, "build_web_dimensions")
+        else {}
+    )
 
     # Write static geometry files into project output folder
     shutil.copy2(model_path, proj_out / "model.py")
@@ -666,6 +840,7 @@ def build_project_bundle(project_dir: Path, out_dir: Path) -> Tuple[Dict[str, An
         "default_config": asdict(cfg),
         "parts": part_metas,
         "metrics": metrics,
+        "param_dimensions": param_dimensions,
         "extra_deps": list(getattr(module, "WEB_EXTRA_DEPS", [])),
         "model_hash": model_hash,
         "mesh_hash": mesh_hash,
@@ -1266,7 +1441,7 @@ def stamp_frontend_asset_hashes(out_dir: Path) -> None:
 
 
 DEFAULT_CACHE_DIR = ROOT_DIR / ".cache" / "site_build"
-CACHE_FORMAT_VERSION = 2
+CACHE_FORMAT_VERSION = 5
 
 
 def compute_project_hashes(project_dir: Path, runtime_deps: Dict[str, str]) -> Tuple[str, str]:
@@ -1470,7 +1645,11 @@ def build_site(out_dir: Path, cache_dir: Optional[Path] = DEFAULT_CACHE_DIR, use
                     f"{len(card['photos'])} photo(s)"
                 )
 
-    project_cards = [cards_by_slug[s] for s in ordered_slugs]
+    project_cards = sorted(
+        (cards_by_slug[s] for s in ordered_slugs),
+        key=lambda c: (c.get("created_at", ""), c["slug"]),
+        reverse=True,
+    )
 
     # Prune cache entries for deleted or hidden projects
     active_slugs = set(ordered_slugs)
