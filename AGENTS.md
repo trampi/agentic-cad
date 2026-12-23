@@ -233,5 +233,10 @@ When introducing any new project under `projects/<project_name>/`, also:
    ```bash
    python3 scripts/build_site.py --out _site
    python3 scripts/test_web_ui.py --site-dir _site --skip-browser  # Fast offline check across all projects
-   python3 scripts/test_web_ui.py --site-dir _site                 # Full Playwright + live WASM E2E test (run automatically in CI)
+   python3 scripts/test_web_ui.py --site-dir _site                 # Full Playwright + live WASM E2E + responsive test (run automatically in CI)
    ```
+   - `scripts/test_web_ui.py` automatically checks responsiveness across desktop (`1360×900`), tablet (`768×1024`), and mobile (`390×844`, `360×740`) viewports (horizontal overflow, non-overlapping topbar controls, visible 3D canvas, and mobile bottom-sheet transitions).
+   - For any `web/` UI change:
+     - Always verify responsiveness in Playwright across desktop, tablet, and mobile viewports (no horizontal overflow, no overlapping header/HUD controls, usable 3D viewport and controls).
+     - Visually inspect Playwright screenshots at both desktop and mobile widths (`390×844`) when changing layout, navigation, sidebars, or viewport HUDs (DOM checks alone can miss awkward wrapping or cramped spacing).
+     - Use `minmax(min(100%, ...), 1fr)` for responsive CSS grids and wrap-safe flex headers so narrow viewports (`360 px`) never clip.
